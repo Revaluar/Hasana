@@ -21,8 +21,10 @@
  *
  * Keep `font-display: block`. `swap` paints fallback glyphs first, and no
  * fallback positions Quranic combining marks correctly - a wrong glyph is
- * worse than a briefly invisible one. The UI fonts load from Google Fonts via
- * <link> and keep `swap`, which is right for plain UI text. */
+ * worse than a briefly invisible one. The UI fonts below keep `swap`, which is
+ * right for plain UI text. They are served from here rather than Google Fonts so
+ * no visitor's address goes to a third party and the interface works offline.
+ * Keep the list in step with CURRENT_FONTS in sw.js. */
 
 @font-face {
   font-family: 'MushafFont';
@@ -30,6 +32,34 @@
   font-weight: normal;
   font-style: normal;
   font-display: block;
+}
+
+@font-face {
+  font-family: 'Changa';
+  src: url('fonts/Changa-arabic.woff2') format('woff2');
+  font-weight: 200 800;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+@font-face {
+  font-family: 'Changa';
+  src: url('fonts/Changa-latin.woff2') format('woff2');
+  font-weight: 200 800;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+2000-200B, U+2012-204E, U+2190-2193;
+}
+@font-face {
+  font-family: 'Schibsted Grotesk';
+  src: url('fonts/SchibstedGrotesk-latin.woff2') format('woff2');
+  font-weight: 400 600;
+  font-display: swap;
+}
+/* Wordmark only: one weight, printable ASCII */
+@font-face {
+  font-family: 'Newsreader';
+  src: url('fonts/Newsreader-Medium-ascii.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
 }
 
 /* ------------------------------------------------------------------ */
@@ -90,6 +120,8 @@
     /* radius grammar · small controls 6, panels 12, reading/index 0 */
     --radius-s: 6px;
     --radius-m: 12px;
+
+    --reading-bar-height: 52px;
 
     /* depth · named z-scale */
     --z-base: 1;
@@ -290,9 +322,7 @@ button {
     justify-content: space-between;
     gap: var(--space-sm) var(--space-md);
     min-height: 64px;
-    padding-bottom: var(--space-md);
-    margin-bottom: var(--space-xl);
-    border-bottom: 1px solid var(--color-line);
+    padding-bottom: var(--space-sm);
 }
 
 .brand {
@@ -303,8 +333,8 @@ button {
 }
 
 .brand-mark {
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
@@ -317,13 +347,25 @@ button {
     height: 100%;
 }
 
-h1 {
+.brand-text {
+    min-width: 0;
+}
+
+.brand-name {
+    display: block;
     font-family: var(--font-display);
-    font-size: clamp(1.05rem, 0.9rem + 0.7vw, 1.35rem);
+    font-size: 1.35rem;
     font-weight: 500;
     letter-spacing: -0.02em;
     line-height: var(--lh-tight);
     color: var(--color-ink);
+}
+
+h1 {
+    font-size: var(--text-xs);
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--color-ink-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -481,15 +523,12 @@ main {
 /* Audible · selectors + audio panel                                   */
 /* ------------------------------------------------------------------ */
 
-.selectors {
-    display: grid;
-    grid-template-columns: 3fr 2fr;
-    gap: var(--space-lg);
-    margin-bottom: var(--space-lg);
-}
-
 .selector-container {
     min-width: 0;
+}
+
+.reciter-selector {
+    margin-bottom: var(--space-md);
 }
 
 .selector-container label {
@@ -502,7 +541,7 @@ main {
     color: var(--color-ink-2);
 }
 
-.selectors select {
+.reciter-selector select {
     width: 100%;
     height: 44px;
     padding: 0 40px 0 var(--space-sm);
@@ -521,46 +560,122 @@ main {
     transition: border-color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
 }
 
-.selectors select:hover {
+.reciter-selector select:hover {
     border-color: var(--color-ink-2);
 }
 
-.selectors select:focus-visible {
+.reciter-selector select:focus-visible {
     border-color: var(--color-accent);
 }
 
-html[dir="rtl"] .selectors select {
+html[dir="rtl"] .reciter-selector select {
     background-position: left 14px center;
     padding: 0 var(--space-sm) 0 40px;
 }
 
 .audio-player-container {
     display: grid;
-    grid-template-columns: auto 1fr auto;
-    grid-template-areas:
-        "audio audio audio"
-        "back toolbar fwd"
-        "error error error";
-    align-items: center;
-    gap: var(--space-sm) var(--space-md);
+    gap: var(--space-md);
+    margin-bottom: var(--space-lg);
     background: var(--color-surface);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-m);
-    padding: var(--space-md) var(--space-lg);
+    padding: var(--space-lg);
 }
 
-.skip-buttons {
+.now-playing {
+    text-align: center;
+}
+
+.now-surah {
+    font-size: var(--text-lg);
+    font-weight: 600;
+    line-height: var(--lh-tight);
+    font-variant-numeric: tabular-nums;
+}
+
+.now-reciter {
+    margin-top: var(--space-2xs);
+    color: var(--color-ink-2);
+    font-size: 0.95rem;
+}
+
+.seek-row {
     display: flex;
     align-items: center;
-    gap: var(--space-xs);
+    gap: var(--space-sm);
 }
 
-.skip-backward-group {
-    grid-area: back;
+.seek-row input,
+.volume-control input {
+    accent-color: var(--color-accent);
+    cursor: pointer;
 }
 
-.skip-forward-group {
-    grid-area: fwd;
+.seek-row input {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+}
+
+.seek-row input:disabled {
+    cursor: default;
+}
+
+.seek-time {
+    min-width: 3.4em;
+    color: var(--color-ink-2);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+}
+
+#seek-total {
+    text-align: end;
+}
+
+.transport {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-sm);
+}
+
+.play-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+    transition: filter var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+
+.play-toggle:hover {
+    filter: brightness(1.08);
+}
+
+.play-toggle:active {
+    transform: scale(0.96);
+}
+
+.play-toggle svg {
+    width: 30px;
+    height: 30px;
+}
+
+.icon-pause,
+.is-playing > .icon-play {
+    display: none;
+}
+
+.is-playing > .icon-pause {
+    display: block;
+}
+
+.is-loading > svg {
+    animation: reading-skeleton-pulse 1s var(--ease-out) infinite;
 }
 
 .skip-button {
@@ -569,41 +684,33 @@ html[dir="rtl"] .selectors select {
     justify-content: center;
     width: 44px;
     height: 44px;
-    border: 1px solid var(--color-line-strong);
     border-radius: var(--radius-s);
-    background: transparent;
     color: var(--color-ink-2);
-    transition: color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+    transition: color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
 }
 
 .skip-button svg {
-    width: 18px;
-    height: 18px;
+    width: 22px;
+    height: 22px;
     flex-shrink: 0;
 }
 
 .skip-button:hover {
     color: var(--color-accent-text);
-    border-color: var(--color-accent);
+    background: var(--color-accent-soft);
+}
+
+.skip-button:disabled,
+.dock-button:disabled {
+    opacity: 0.35;
+    pointer-events: none;
 }
 
 .skip-button:active {
     transform: scale(0.98);
 }
 
-audio {
-    grid-area: audio;
-    display: block;
-    width: 100%;
-    min-width: 0;
-}
-
-audio::-webkit-media-controls-panel {
-    background-color: var(--color-surface);
-}
-
 .audio-toolbar {
-    grid-area: toolbar;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -612,7 +719,8 @@ audio::-webkit-media-controls-panel {
 }
 
 .speed-control,
-.sleep-control {
+.sleep-control,
+.volume-control {
     display: inline-flex;
     align-items: center;
     gap: var(--space-xs);
@@ -667,6 +775,18 @@ html[dir="rtl"] .speed-control select,
 html[dir="rtl"] .sleep-control select {
     background-position: left 12px center;
     padding: 0 var(--space-sm) 0 32px;
+}
+
+.volume-control input {
+    width: 88px;
+}
+
+/* Phones and tablets have hardware volume, and iOS ignores audio.volume */
+@media (pointer: coarse) {
+    .volume-control,
+    .shortcuts-disclosure {
+        display: none;
+    }
 }
 
 .sleep-status {
@@ -742,7 +862,6 @@ html[dir="rtl"] .sleep-control select {
 }
 
 .audio-error {
-    grid-area: error;
     padding: var(--space-sm) var(--space-md);
     border: 1px solid var(--color-danger);
     border-radius: var(--radius-s);
@@ -752,7 +871,6 @@ html[dir="rtl"] .sleep-control select {
 }
 
 .audio-resume-hint {
-    grid-area: error;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1293,7 +1411,7 @@ p[data-lang-key="readablePlaceholder"] {
     margin-bottom: var(--space-md);
 }
 
-#surah-search {
+.surah-search input {
     width: 100%;
     height: 44px;
     padding: 0 var(--space-md);
@@ -1305,11 +1423,11 @@ p[data-lang-key="readablePlaceholder"] {
     transition: border-color var(--dur-micro) var(--ease-out);
 }
 
-#surah-search:hover {
+.surah-search input:hover {
     border-color: var(--color-ink-2);
 }
 
-#surah-search:focus-visible {
+.surah-search input:focus-visible {
     border-color: var(--color-accent);
 }
 
@@ -1319,42 +1437,79 @@ p[data-lang-key="readablePlaceholder"] {
 
 .surah-grid {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    margin-top: var(--space-2xs);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: var(--space-lg);
     border-block-start: 1px solid var(--color-line);
-    border-inline-start: 1px solid var(--color-line);
 }
 
 .surah-button {
-    font-family: var(--font-arabic);
-    font-size: 0.8rem;
-    line-height: 1.6;
-    font-variant-numeric: tabular-nums;
-    background: transparent;
-    border: none;
-    border-inline-end: 1px solid var(--color-line);
-    border-block-end: 1px solid var(--color-line);
-    border-radius: 0;
-    color: var(--color-ink);
-    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
     min-width: 0;
-    min-height: 48px;
-    padding: var(--space-sm) var(--space-xs);
-    text-align: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    cursor: pointer;
-    transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+    min-height: 60px;
+    padding: var(--space-xs);
+    border-block-end: 1px solid var(--color-line);
+    color: var(--color-ink);
+    text-align: start;
+    transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
 }
 
 .surah-button:hover {
     background: var(--color-surface-2);
+}
+
+.surah-button.current {
+    background: var(--color-accent-soft);
+}
+
+.surah-button.current .row-num,
+.surah-button.current .row-name {
     color: var(--color-accent-text);
 }
 
-.surah-button:active {
-    transform: scale(0.98);
+.row-num {
+    flex: 0 0 2em;
+    color: var(--color-ink-2);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.row-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.row-name,
+.row-meta {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.row-name {
+    font-size: var(--text-base);
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.row-meta {
+    color: var(--color-ink-2);
+    font-size: var(--text-xs);
+}
+
+.row-arabic {
+    color: var(--color-ink-2);
+    font-family: var(--font-arabic);
+    font-size: 1.05rem;
+}
+
+.no-match {
+    grid-column: 1 / -1;
+    padding: var(--space-lg) var(--space-xs);
+    color: var(--color-ink-2);
 }
 
 .divided-quran-container {
@@ -1406,20 +1561,199 @@ p[data-lang-key="readablePlaceholder"] {
 
 .surah-text-display-container {
     position: relative;
-    max-width: 680px;
-    margin: var(--space-xl) auto 0;
-    padding: 0 clamp(0px, 4vw, var(--space-lg)) 48px;
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 0 0 48px;
     border-radius: 0;
     --reading-font-size: 1.6rem;
 }
 
+/* Stays in reach through a long surah: way out, where you are, go to verse */
+.reading-bar {
+    position: sticky;
+    top: 0;
+    z-index: var(--z-raised);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xs);
+    height: var(--reading-bar-height);
+    margin-bottom: var(--space-xs);
+    background: var(--color-paper);
+    border-bottom: 1px solid var(--color-line);
+}
+
+.reading-bar .edition-switch {
+    order: 1;
+}
+
+.reading-bar-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+
+.verse-jump-button {
+    order: 2;
+    flex-shrink: 0;
+    white-space: nowrap;
+    min-height: 40px;
+    padding: 0 var(--space-sm);
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-s);
+    color: var(--color-ink-2);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+}
+
+.verse-jump-button:hover {
+    color: var(--color-accent-text);
+    border-color: var(--color-accent);
+}
+
+.reading-progress {
+    position: absolute;
+    inset-inline: 0;
+    bottom: -1px;
+    height: 2px;
+    overflow: hidden;
+}
+
+.reading-progress > span {
+    display: block;
+    height: 100%;
+    background: var(--color-accent-text);
+    transform: scaleX(0);
+    transform-origin: left;
+}
+
+html[dir="rtl"] .reading-bar .reading-progress > span {
+    transform-origin: right;
+}
+
+.verse-jump {
+    width: min(320px, calc(100vw - 32px));
+    margin: auto;
+    padding: var(--space-lg);
+    border: 1px solid var(--color-line-control);
+    border-radius: var(--radius-m);
+    background: var(--color-surface);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-drawer);
+}
+
+.verse-jump::backdrop {
+    background: var(--color-overlay);
+}
+
+.verse-jump form {
+    display: grid;
+    gap: var(--space-md);
+}
+
+.verse-jump label {
+    font-weight: 600;
+}
+
+.verse-jump input {
+    width: 100%;
+    height: 48px;
+    padding: 0 var(--space-md);
+    border: 1px solid var(--color-line-control);
+    border-radius: var(--radius-s);
+    background: var(--color-paper);
+    font-size: 1.1rem;
+}
+
+.verse-jump-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-xs);
+}
+
+.verse-jump-actions button,
+.end-button {
+    min-height: 44px;
+    padding: 0 var(--space-md);
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-s);
+    color: var(--color-ink);
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.end-button:hover {
+    border-color: var(--color-accent);
+}
+
+.verse-jump-actions .primary,
+.end-button.primary {
+    border-color: var(--color-accent);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+}
+
+.reading-end {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+    margin-top: var(--space-xl);
+    padding-top: var(--space-lg);
+    border-top: 1px solid var(--color-line);
+}
+
+.reading-end .primary {
+    margin-inline-start: auto;
+}
+
+#search-more {
+    align-self: center;
+}
+
+/* Arabic / Both / English */
+.edition-switch {
+    display: flex;
+    gap: var(--space-3xs);
+    width: fit-content;
+    padding: var(--space-3xs);
+    border: 1px solid var(--color-line-strong);
+    border-radius: var(--radius-s);
+}
+
+#selection-edition-switch {
+    margin: 0 auto var(--space-lg);
+}
+
+.edition-switch button {
+    min-height: 40px;
+    padding: 0 var(--space-md);
+    border-radius: 4px;
+    color: var(--color-ink-2);
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.edition-switch button:hover {
+    color: var(--color-ink);
+}
+
+.edition-switch button.active {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-text);
+}
+
 .surah-navigation-header {
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: 1fr 1fr;
     align-items: center;
     gap: var(--space-sm);
     margin-bottom: var(--space-lg);
-    padding-bottom: var(--space-lg);
+    padding-bottom: var(--space-sm);
     border-bottom: 1px solid var(--color-line);
 }
 
@@ -1561,35 +1895,48 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
 }
 
 #back-to-surah-select {
+    flex-shrink: 0;
     min-height: 44px;
-    padding: var(--space-xs) var(--space-md);
+    padding: 0 var(--space-sm);
+    padding-inline-start: 0;
     color: var(--color-ink-2);
-    font-size: 0.9rem;
-    font-weight: 500;
-    border-bottom: 1px solid var(--color-line-strong);
-    cursor: pointer;
-    transition: color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+#back-to-surah-select::before {
+    content: '\2039';
+    margin-inline-end: var(--space-xs);
+    font-size: 1.3em;
+    line-height: 1;
+}
+
+html[dir="rtl"] #back-to-surah-select::before {
+    content: '\203A';
 }
 
 #back-to-surah-select:hover {
     color: var(--color-accent-text);
-    border-bottom-color: var(--color-accent);
-}
-
-#back-to-surah-select:active {
-    transform: scale(0.98);
 }
 
 .surah-display-title {
     text-align: center;
-    font-size: var(--text-md);
-    font-weight: 600;
-    color: var(--color-ink);
-    font-family: var(--font-arabic);
     margin-bottom: var(--space-md);
-    padding-bottom: var(--space-sm);
-    border-bottom: 1px solid var(--color-line);
     text-wrap: balance;
+}
+
+.title-name {
+    display: block;
+    font-family: var(--font-arabic);
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.title-meta {
+    display: block;
+    color: var(--color-ink-2);
+    font-size: 0.9rem;
 }
 
 .basmala-display {
@@ -1696,7 +2043,9 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
 .font-soosi #surah-text-display,
 #basmala-display.font-soosi,
 .font-warsh #surah-text-display,
-#basmala-display.font-warsh { font-family: 'MushafFont', var(--arabic-fallback-font); }
+#basmala-display.font-warsh,
+.verse-ar,
+#basmala-display.font-bilingual { font-family: 'MushafFont', var(--arabic-fallback-font); }
 
 /* --- verse-by-verse recitation --- */
 .verse-audio-toggle {
@@ -1715,17 +2064,100 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
     color: var(--color-accent-text);
 }
 
-.verse-audio-bar {
+/* Both players sit on the bottom edge, within thumb reach and always visible.
+   updateDock() guarantees only one shows at a time. */
+.verse-audio-bar,
+.player-dock {
+    position: fixed;
+    bottom: 0;
+    left: 50%;
+    z-index: var(--z-raised);
     display: flex;
+    align-items: center;
+    width: min(100%, 720px);
+    border: 1px solid var(--color-line-strong);
+    border-bottom: 0;
+    border-radius: var(--radius-m) var(--radius-m) 0 0;
+    background-color: var(--color-surface);
+    box-shadow: var(--shadow-drawer);
+    transform: translateX(-50%);
+}
+
+.verse-audio-bar {
     flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-2xs) var(--space-sm);
+    padding: var(--space-xs) var(--space-sm) calc(var(--space-xs) + env(safe-area-inset-bottom));
+}
+
+.player-dock {
+    justify-content: space-between;
+    gap: var(--space-sm);
+    padding: var(--space-xs) var(--space-sm) calc(var(--space-xs) + env(safe-area-inset-bottom)) var(--space-md);
+    overflow: hidden;
+}
+
+.player-dock .reading-progress {
+    top: 0;
+    bottom: auto;
+}
+
+body.has-dock .main-content {
+    padding-bottom: calc(140px + env(safe-area-inset-bottom));
+}
+
+.dock-open {
+    flex: 1;
+    min-width: 0;
+    min-height: 48px;
+    text-align: start;
+}
+
+.dock-surah,
+.dock-reciter {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dock-surah {
+    font-weight: 600;
+}
+
+.dock-reciter {
+    color: var(--color-ink-2);
+    font-size: var(--text-xs);
+}
+
+.dock-controls {
+    display: flex;
+    align-items: center;
+}
+
+.dock-button {
+    display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--space-xs) var(--space-sm);
-    margin-bottom: var(--space-sm);
-    padding: var(--space-xs) var(--space-sm);
-    border: 1px solid var(--color-line-control);
-    border-radius: var(--radius-m);
-    background-color: var(--color-surface);
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    color: var(--color-ink-2);
+    font-size: 1.3rem;
+}
+
+.dock-button svg {
+    width: 20px;
+    height: 20px;
+}
+
+.dock-button:hover {
+    color: var(--color-accent-text);
+}
+
+.dock-play {
+    background: var(--color-accent-soft);
+    color: var(--color-accent-text);
 }
 
 .verse-audio-bar button {
@@ -1777,15 +2209,32 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
     text-align: start;
 }
 
+.verse-pair {
+    padding-block: var(--space-sm);
+    border-bottom: 1px solid var(--color-line);
+}
+
+.verse-pair .verse-en {
+    margin: var(--space-2xs) 0 0;
+    color: var(--color-ink-2);
+    font-size: 0.62em;
+    line-height: 1.7;
+}
+
+/* Block padding only, so the tint does not touch the Arabic line's inline edges */
+.verse-pair.verse-highlight {
+    box-shadow: 0 0 0 var(--space-xs) var(--color-highlight-bg);
+}
+
 .verse-en {
+    display: flex;
     margin: 0 0 var(--space-sm);
     border-radius: 4px;
 }
 
 .verse-en .verse-num {
-    display: inline-block;
-    min-width: 2.2em;
-    margin-inline-end: var(--space-xs);
+    flex: 0 0 2.6em;
+    padding-top: 0.25em;
     color: var(--color-accent-text);
     font-size: 0.75em;
     font-variant-numeric: tabular-nums;
@@ -1802,9 +2251,10 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
 .english-credit-line {
     margin-top: var(--space-lg);
     padding-top: var(--space-sm);
-    border-top: 1px solid var(--color-line-control);
     color: var(--color-ink-2);
+    font-family: var(--font-body);
     font-size: 0.8rem;
+    line-height: 1.6;
 }
 
 .english-edition-bar {
@@ -2156,7 +2606,7 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
 
 @media (max-width: 900px) {
     .surah-grid {
-        grid-template-columns: repeat(5, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     .rewayah-buttons {
@@ -2173,32 +2623,12 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
         padding: var(--space-md) var(--space-md) calc(40px + env(safe-area-inset-bottom));
     }
 
-    .site-header {
+    .section-toggle {
         margin-bottom: var(--space-lg);
     }
 
-    .selectors {
-        grid-template-columns: 1fr;
-        gap: var(--space-md);
-    }
-
     .audio-player-container {
-        grid-template-columns: 1fr 1fr;
-        grid-template-areas:
-            "audio audio"
-            "back fwd"
-            "toolbar toolbar"
-            "error error";
-        gap: var(--space-sm);
         padding: var(--space-md);
-    }
-
-    .skip-buttons {
-        justify-self: center;
-    }
-
-    .surah-grid {
-        grid-template-columns: repeat(4, 1fr);
     }
 
     .juz-grid {
@@ -2305,17 +2735,11 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
 
 @media (max-width: 560px) {
     .surah-grid {
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .juz-grid {
         grid-template-columns: repeat(3, 1fr);
-    }
-
-    .surah-button {
-        min-height: 44px;
-        font-size: 0.72rem;
-        padding: var(--space-xs) var(--space-2xs);
     }
 
     .juz-button {
@@ -2324,16 +2748,26 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
         padding: var(--space-xs) var(--space-2xs);
     }
 
-    .surah-nav-button .surah-name {
+    /* The text switch needs the room; the name is the page title just above */
+    .edition-switch:not(.hidden) + .reading-bar-title {
         display: none;
     }
 
-    .surah-nav-button {
-        padding: var(--space-xs);
+    .reading-bar .edition-switch button {
+        padding: 0 10px;
+        font-size: var(--text-sm);
     }
 
-    .surah-text-display-container {
-        margin-top: var(--space-lg);
+    .surah-nav-button {
+        padding-inline: 0;
+    }
+
+    .reading-toolbar {
+        gap: var(--space-2xs);
+    }
+
+    .share-button {
+        padding: 0 var(--space-xs);
     }
 
     .pdf-controls {
@@ -2353,8 +2787,28 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
 }
 
 @media (max-width: 380px) {
-    .surah-grid {
-        grid-template-columns: repeat(2, 1fr);
+    /* Back becomes its chevron; the label stays for screen readers */
+    #back-to-surah-select {
+        width: 28px;
+        padding: 0;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+
+    #back-to-surah-select::before {
+        display: inline-block;
+        width: 28px;
+        margin: 0;
+    }
+
+    .reading-bar .edition-switch button {
+        padding: 0 5px;
+        font-size: var(--text-xs);
+    }
+
+    .verse-jump-button {
+        padding: 0 6px;
+        font-size: var(--text-xs);
     }
 
     .juz-grid {
@@ -2377,7 +2831,7 @@ html[dir="rtl"] .surah-nav-button .arrow svg {
 /* RTL                                                                 */
 /* ------------------------------------------------------------------ */
 
-html[dir="rtl"] h1 {
+html[dir="rtl"] .brand-name {
     font-family: var(--font-arabic);
     letter-spacing: 0;
 }

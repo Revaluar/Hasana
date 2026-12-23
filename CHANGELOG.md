@@ -6,6 +6,44 @@ added. Dates are the dates of the work, not of the tag - versions up to 2.6.0
 were applied retroactively on 2026-10-16, when the project was first tagged
 properly.
 
+## 4.0.0 - 2026-12-23
+
+Listening and reading stop being two separate places: the recitation follows you
+through the app, and Arabic and English can be read together.
+
+**Added**
+- **Arabic and English together.** A "Both" view shows each verse in Arabic with
+  its translation under it. The Arabic / Both / English switch keeps your verse,
+  and works in either interface language, so the Arabic text and the eight
+  rewayat no longer require switching the interface to Arabic.
+- **A player that stays with you.** Start a recitation and its controls follow
+  you into reading and search. "Read along" opens the text being recited.
+- **Go to verse**, with your verse, your progress and the text switch always in
+  view while reading, and previous and next at the end of every surah and juz.
+- **Search understands references.** `2:255`, `baqarah 255` and `yasin` go
+  straight there, and results continue past the first 30.
+- Juz reading and khatma progress in the English interface.
+
+**Changed**
+- The app opens ready to play. The two empty pickers are gone: tap play, or tap
+  any surah in the list. The lists show verse counts and where each surah was
+  revealed.
+- "Audible" and "Readable" are now "Listen" and "Read".
+- Verse-by-verse controls stay at the bottom of the screen instead of scrolling
+  away with the text.
+- Changing reciter while listening starts the surah again in the new voice
+  instead of stopping.
+- The app's interface fonts are served from hasana.ca instead of Google, and no
+  audio server is contacted until you press play.
+
+**Fixed**
+- Back from an English surah opened the PDF viewer instead of the surah list.
+- A surah title such as "يس" with an English verse count was scrambled.
+- Space during verse-by-verse recitation started the whole surah as well.
+- "Skip to content" closed the surah being read.
+- Finding a surah by name no longer depends on hyphens and apostrophes.
+- One dropped request while the app loads no longer leaves it without surahs.
+
 ## 3.1.0 - 2026-10-16
 
 **Changed**

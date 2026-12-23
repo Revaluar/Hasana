@@ -8,7 +8,8 @@ redistribute or deploy this project, these are the parts you need to read first.
 | Path | What it is | Terms |
 | --- | --- | --- |
 | `Written/English/`, and the same text inside `Written/search-index-en.json` and every page under `surah/` | ClearQuran (Allah Edition), English translation by Talal Itani | CC BY-ND 4.0 plus the translator's additional permissions. **Credit required** and **no wording may be changed, added or removed.** See `Written/English/LICENSE.md`. |
-| `fonts/ScheherazadeNew-Regular.woff2` | Scheherazade New, by SIL International | SIL Open Font Licence 1.1, see `fonts/OFL.txt`. Reserved Font Name applies: a modified version must be renamed. |
+| `fonts/ScheherazadeNew-Regular.woff2` | Scheherazade New, by SIL International | SIL Open Font Licence 1.1, see `fonts/ScheherazadeNew-OFL.txt`. Reserved Font Name applies: a modified version must be renamed. |
+| `fonts/Changa-*.woff2`, `fonts/SchibstedGrotesk-latin.woff2`, `fonts/Newsreader-Medium-ascii.woff2` | Interface fonts by the Changa, Schibsted Grotesk and Newsreader project authors, as subset by Google Fonts | SIL Open Font Licence 1.1, see the matching `fonts/*-OFL.txt`. |
 | `Written/<Rewayah>/`, `Written/Ajzaa/` | The Arabic Quranic text in eight rewayat, and the 30-juz reading files | Prepared by the maintainer. No third-party terms attach. |
 
 Audio is not in this repository. Recitations stream from mp3quran.net

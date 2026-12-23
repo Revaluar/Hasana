@@ -99,6 +99,31 @@ const shareStatus = document.getElementById('share-status');
 const fontDecreaseButton = document.getElementById('font-size-decrease');
 const fontResetButton = document.getElementById('font-size-reset');
 const fontIncreaseButton = document.getElementById('font-size-increase');
+const nowSurah = document.getElementById('now-surah');
+const nowReciter = document.getElementById('now-reciter');
+const seekBar = document.getElementById('seek-bar');
+const seekCurrent = document.getElementById('seek-current');
+const seekTotal = document.getElementById('seek-total');
+const volumeBar = document.getElementById('volume-bar');
+const playToggle = document.getElementById('play-toggle');
+const listenList = document.getElementById('listen-list');
+const listenSearchInput = document.getElementById('listen-search');
+const playerDock = document.getElementById('player-dock');
+const dockPlay = document.getElementById('dock-play');
+const dockSurah = document.getElementById('dock-surah');
+const dockReciter = document.getElementById('dock-reciter');
+const dockProgressFill = document.getElementById('dock-progress-fill');
+const readingBar = document.getElementById('reading-bar');
+const readingBarTitle = document.getElementById('reading-bar-title');
+const readingProgressFill = document.getElementById('reading-progress-fill');
+const verseJumpButton = document.getElementById('verse-jump-button');
+const verseJumpDialog = document.getElementById('verse-jump');
+const verseJumpInput = document.getElementById('verse-jump-input');
+const readingEnd = document.getElementById('reading-end');
+const endPrevButton = document.getElementById('end-prev');
+const endNextButton = document.getElementById('end-next');
+const endJuzReadButton = document.getElementById('end-juz-read');
+const searchMoreButton = document.getElementById('search-more');
 // END ADDITION
 
 // ADDED: PDF.js state variables
@@ -145,6 +170,8 @@ const prefs = {
     selectedRewayahId: 'Qaloon',
     fontScale: 1,
     speed: 1,
+    volume: 1,
+    textMode: null, // 'arabic' | 'both' | 'english'; null follows the interface language
     loop: false,
     language: null,
     readingState: null,
@@ -236,16 +263,18 @@ function clearAudioPos() {
 
 function formatTime(seconds) {
     const total = Math.max(0, Math.floor(seconds));
-    const m = Math.floor(total / 60);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor(total / 60) % 60;
     const s = String(total % 60).padStart(2, '0');
-    return `${m}:${s}`;
+    const text = h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+    return currentLanguage === 'ar' ? text.replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]) : text;
 }
 
 function updateAudioResumeHint() {
     const hint = document.getElementById('audio-resume-hint');
     if (!hint) return;
     const active = audioPos && audioPos.reciterId === reciterSelect.value && String(audioPos.surahOrder) === String(surahSelect.value);
-    if (active && audioPos.time >= 1) {
+    if (active && audioPos.time >= 1 && audioPlayer.paused && !audioPlayer.readyState) {
         const textEl = document.getElementById('audio-resume-text');
         if (textEl) textEl.textContent = translations[currentLanguage].audioResumeHint.replace('{time}', formatTime(audioPos.time));
         hint.classList.remove('hidden');
@@ -412,7 +441,7 @@ async function runFullSearch(query) {
             results = await searchEnglish(trimmed);
         }
         if (seq !== searchSeq) return; // superseded by a newer search
-        renderSearchResults(results, trimmed, seq);
+        renderSearchResults(results, trimmed, seq, parseReference(trimmed));
     } catch (err) {
         if (seq !== searchSeq) return; // don't let a stale failure clobber a live result
         console.error('Search failed:', err);
@@ -420,10 +449,18 @@ async function runFullSearch(query) {
     }
 }
 
+// The Arabic edition a search runs against and quotes from. The parallel view
+// reads the Hafs text; the translation on its own has no Arabic edition, so the
+// last one the reader opened stands in for it.
+function arabicSearchEdition() {
+    if (selectedRewayahId === BILINGUAL) return 'Hafs';
+    return isArabicEdition(selectedRewayahId) ? selectedRewayahId : lastArabicEdition;
+}
+
 async function searchArabic(query) {
     const normalizedQuery = normalizeArabic(query);
     if (!normalizedQuery) return [];
-    const rewayahId = selectedRewayahId && searchIndex.rows[selectedRewayahId] ? selectedRewayahId : 'Qaloon';
+    const rewayahId = arabicSearchEdition();
     const rows = searchIndex.rows[rewayahId];
     const matchedTids = new Set();
     searchIndex.texts.forEach((t, tid) => {
@@ -455,32 +492,99 @@ async function searchEnglish(query) {
     return out; // the index is already in surah/verse order
 }
 
-function renderSearchResults(results, query, seq) {
+function renderSearchResults(results, query, seq, reference) {
     const statusEl = document.getElementById('search-status');
     const listEl = document.getElementById('search-results');
     if (!listEl) return;
     listEl.innerHTML = '';
-    if (!results.length) {
-        if (statusEl) statusEl.textContent = translations[currentLanguage].searchEmpty;
-        return;
-    }
-    const shown = results.slice(0, 30);
+    searchMoreButton.classList.add('hidden');
+    if (reference) appendReferenceResult(listEl, reference);
     if (statusEl) {
-        const total = results.length;
-        statusEl.textContent = total > 30
-            ? translations[currentLanguage].searchCountMore.replace('{n}', String(total))
-            : translations[currentLanguage].searchCount.replace('{n}', String(total));
+        statusEl.textContent = results.length
+            ? translations[currentLanguage].searchCount.replace('{n}', localeNum(results.length))
+            : (reference ? '' : translations[currentLanguage].searchEmpty);
     }
     // Append sequentially so per-result surah fetches stay throttled. This loop
     // outlives the call, so it must stop once a newer search has re-rendered the
     // list - otherwise it keeps appending this query's remaining rows (and its
     // own <mark> highlighting) into the new query's results.
-    (async () => {
-        for (const item of shown) {
+    let next = 0;
+    const appendPage = async () => {
+        searchMoreButton.classList.add('hidden');
+        const end = Math.min(next + SEARCH_PAGE_SIZE, results.length);
+        while (next < end) {
             if (seq !== searchSeq) return;
-            await appendSearchResult(listEl, item, query);
+            await appendSearchResult(listEl, results[next++], query);
         }
-    })().catch(() => {});
+        if (seq === searchSeq) searchMoreButton.classList.toggle('hidden', next >= results.length);
+    };
+    searchMoreButton.onclick = () => appendPage().catch(() => {});
+    appendPage().catch(() => {});
+}
+
+const SEARCH_PAGE_SIZE = 30;
+
+// Spelling-insensitive surah name: "Ya-Sin" / "yasin", "Al-Baqarah" / "al baqara".
+function foldName(text) {
+    return normalizeArabic(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/g, '').replace(/h$/, '');
+}
+
+function surahNameKeys(surah) {
+    const bare = surah.name_en.replace(/^a[a-z]{1,2}-/i, ''); // without the article
+    return [foldName(surah.name_en), foldName(bare), foldName(surah.name_ar)];
+}
+
+function toWesternDigits(text) {
+    return text.replace(/[\u0660-\u0669]/g, d => String(d.charCodeAt(0) - 0x0660));
+}
+
+// "2:255", "baqarah 255", "yasin" -> { surah, verse }. Null when it is not a
+// reference, so an ordinary word search is unaffected.
+function parseReference(query) {
+    const q = toWesternDigits(query.trim());
+    let surah = null;
+    let verse = null;
+    const numeric = q.match(/^(\d{1,3})(?:\s*[:.\s-]\s*(\d{1,3}))?$/);
+    if (numeric) {
+        surah = quranData.surahs.find(s => s.order === Number(numeric[1]));
+        verse = numeric[2] ? Number(numeric[2]) : null;
+    } else {
+        const named = q.match(/^(.*?)(?:[\s:]+(\d{1,3}))?$/);
+        const key = named ? foldName(named[1]) : '';
+        if (!key) return null;
+        surah = quranData.surahs.find(s => surahNameKeys(s).includes(key));
+        verse = named[2] ? Number(named[2]) : null;
+    }
+    if (!surah) return null;
+    if (verse === null) return { surah: surah.order, verse };
+    // References are usually quoted in the Hafs numbering, so accept those and
+    // land on the nearest verse of an edition that counts fewer.
+    const edition = selectionEdition();
+    const highest = Math.max(verseCountOf('Hafs', surah.order), verseCountOf(edition, surah.order));
+    if (verse < 1 || verse > highest) return null;
+    return { surah: surah.order, verse: clampVerseToEdition(verse, edition, surah.order) };
+}
+
+function openReference(reference) {
+    applyViewState({
+        view: 'surah', surah: reference.surah, rewayah: selectionEdition(),
+        verse: reference.verse || undefined
+    }, 'push');
+}
+
+function appendReferenceResult(listEl, reference) {
+    const li = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'search-result search-reference';
+    const label = reference.verse
+        ? verseLabel(reference.surah, reference.verse)
+        : `${localeNum(reference.surah)}. ${surahName(reference.surah)}`;
+    button.textContent = translations[currentLanguage].openReference.replace('{ref}', label);
+    button.addEventListener('click', () => openReference(reference));
+    li.appendChild(button);
+    listEl.appendChild(li);
 }
 
 async function appendSearchResult(listEl, item, query) {
@@ -488,9 +592,11 @@ async function appendSearchResult(listEl, item, query) {
     // An English hit is keyed to the Hafs verse numbering, which six of the
     // eight rewayat do not share - so it never renders an Arabic snippet
     // alongside, and it opens the English edition.
-    const rewayahId = isEnglishResult
-        ? ENGLISH_REWAYAH
-        : (isKnownEdition(selectedRewayahId) && selectedRewayahId !== ENGLISH_REWAYAH ? selectedRewayahId : 'Qaloon');
+    const rewayahId = isEnglishResult ? ENGLISH_REWAYAH : arabicSearchEdition();
+    // Someone reading Arabic and English together lands back in that view. Its
+    // numbering is Hafs, which is what both kinds of hit are keyed to here.
+    const opensIn = selectionMode() === 'both' && (isEnglishResult || rewayahId === 'Hafs')
+        ? BILINGUAL : rewayahId;
     const li = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
@@ -541,7 +647,7 @@ async function appendSearchResult(listEl, item, query) {
 
     button.addEventListener('click', () => {
         // the verse travels in the view state, which also puts it in the URL
-        applyViewState({ view: 'surah', surah: item.surah, rewayah: rewayahId, verse: item.verse }, 'push');
+        applyViewState({ view: 'surah', surah: item.surah, rewayah: opensIn, verse: item.verse }, 'push');
     });
 
     listEl.appendChild(li);
@@ -584,6 +690,8 @@ function buildMarkedSnippet(source, query) {
 // visible. Screen readers get the message via the #reading-status live region.
 function showReadingSkeleton() {
     if (readingSkeleton) readingSkeleton.classList.remove('hidden');
+    if (readingEnd) readingEnd.classList.add('hidden');
+    if (verseJumpButton) verseJumpButton.classList.add('hidden');
     if (surahTextDisplay) surahTextDisplay.classList.add('hidden');
 }
 
@@ -686,29 +794,80 @@ function verseAtOffset(text, offset) {
 // The English translation ships one verse per line, so it renders as numbered
 // blocks rather than the single text node the Arabic mushaf needs. Verse text
 // is inserted verbatim - the CC BY-ND grant allows reformatting, never rewording.
-function renderEnglishVerses(rawText) {
-    const lines = rawText.split('\n').map(l => l.trim()).filter(Boolean);
-    const frag = document.createDocumentFragment();
-    lines.forEach((line, i) => {
-        const p = document.createElement('p');
-        p.className = 'verse-en';
-        p.dataset.verse = String(i + 1);
-        const num = document.createElement('span');
-        num.className = 'verse-num';
-        num.textContent = String(i + 1);
-        p.append(num, document.createTextNode(line));
-        frag.appendChild(p);
-    });
-    // Required attribution, rendered with the text it belongs to
+function translationParagraph(line, verse) {
+    const p = document.createElement('p');
+    p.className = 'verse-en';
+    p.lang = 'en';
+    p.dir = 'ltr';
+    const num = document.createElement('span');
+    num.className = 'verse-num';
+    num.textContent = String(verse);
+    const text = document.createElement('span');
+    text.className = 'verse-text';
+    text.textContent = line;
+    p.append(num, text);
+    return p;
+}
+
+// Required attribution, rendered with the text it belongs to
+function translationCredit() {
     const credit = document.createElement('p');
     credit.className = 'english-credit-line';
     credit.textContent = translations[currentLanguage].englishCredit;
-    frag.appendChild(credit);
+    return credit;
+}
+
+function translationLines(rawText) {
+    return rawText.split('\n').map(l => l.trim()).filter(Boolean);
+}
+
+function renderEnglishVerses(rawText) {
+    const frag = document.createDocumentFragment();
+    translationLines(rawText).forEach((line, i) => {
+        const p = translationParagraph(line, i + 1);
+        p.dataset.verse = String(i + 1);
+        frag.appendChild(p);
+    });
+    frag.appendChild(translationCredit());
     surahTextDisplay.replaceChildren(frag);
 }
 
-function isEnglishReadingView() {
-    return currentReadingKind === 'surah' && selectedRewayahId === ENGLISH_REWAYAH;
+// Arabic and English together: one block per verse. Splitting the Arabic here
+// is safe where wrapping a verse inline is not: the cut falls on the whitespace
+// after a verse marker, and each verse is one whole text node in its own
+// paragraph, so no word or base+mark cluster ever crosses an element boundary.
+// Hafs, the translation and the per-ayah audio share one verse count in all 114
+// surahs (checked), so block N is the same verse in all three.
+function renderBilingualVerses(arabicText, englishText) {
+    const arabic = withAyahMarks(arabicText.trim());
+    const frag = document.createDocumentFragment();
+    translationLines(englishText).forEach((line, i) => {
+        const verse = i + 1;
+        const range = verseRange(arabic, verse);
+        const block = document.createElement('div');
+        block.className = 'verse-pair';
+        block.dataset.verse = String(verse);
+        const ar = document.createElement('p');
+        ar.className = 'verse-ar';
+        ar.lang = 'ar';
+        ar.dir = 'rtl';
+        ar.textContent = range ? arabic.slice(range.start, range.end).replace(/\s+/g, ' ').trim() : '';
+        block.append(ar, translationParagraph(line, verse));
+        frag.appendChild(block);
+    });
+    frag.appendChild(translationCredit());
+    surahTextDisplay.replaceChildren(frag);
+}
+
+// Editions whose verses are elements (the Arabic mushaf view is one text node)
+function isVerseBlockView() {
+    return currentReadingKind === 'surah'
+        && (selectedRewayahId === ENGLISH_REWAYAH || selectedRewayahId === BILINGUAL);
+}
+
+// Where the readable area starts: just under the sticky reading bar.
+function readingTop() {
+    return readingBar ? readingBar.offsetHeight + 8 : 32;
 }
 
 // English verses are real elements, so the highlight is a class, not a span
@@ -719,7 +878,7 @@ function highlightEnglishVerse(verseNum, options = {}) {
     surahTextDisplay.querySelectorAll('.verse-highlight').forEach(el => el.classList.remove('verse-highlight', 'fading'));
     target.classList.add('verse-highlight');
     const rect = target.getBoundingClientRect();
-    window.scrollTo({ top: rect.top + window.scrollY - 32, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    window.scrollTo({ top: rect.top + window.scrollY - readingTop(), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     if (options.persist) return; // the highlight follows the recitation; no fade
     const highlightSeq = displayRequestSeq;
     verseHighlightTimer = setTimeout(() => {
@@ -735,7 +894,7 @@ function highlightEnglishVerse(verseNum, options = {}) {
 
 function removeVerseHighlight() {
     clearVerseHighlight();
-    if (isEnglishReadingView()) {
+    if (isVerseBlockView()) {
         surahTextDisplay.querySelectorAll('.verse-highlight').forEach(el => el.classList.remove('verse-highlight', 'fading'));
         return;
     }
@@ -746,7 +905,7 @@ function removeVerseHighlight() {
 }
 
 function highlightVerse(verseNum, options = {}) {
-    if (isEnglishReadingView()) {
+    if (isVerseBlockView()) {
         clearVerseHighlight();
         highlightEnglishVerse(verseNum, options);
         return;
@@ -783,7 +942,7 @@ function highlightVerse(verseNum, options = {}) {
     // scroll the highlighted verse into view
     const rect = span.getBoundingClientRect();
     if (rect.top) {
-        window.scrollTo({ top: rect.top + window.scrollY - 32, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        window.scrollTo({ top: rect.top + window.scrollY - readingTop(), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     }
 
     if (options.persist) return; // the highlight follows the recitation; no fade
@@ -847,8 +1006,50 @@ function isKnownEdition(id) {
     return typeof id === 'string' && Object.hasOwn(rewayahFontMap, id);
 }
 
+// Hafs Arabic with the translation under each verse. An edition like any other,
+// so deep links, bookmarks, resume, scroll memory and verse audio all work on it.
+const BILINGUAL = 'Bilingual';
+
+function isArabicEdition(id) {
+    return isKnownEdition(id) && id !== ENGLISH_REWAYAH && id !== BILINGUAL;
+}
+
+function modeOfEdition(id) {
+    if (id === ENGLISH_REWAYAH) return 'english';
+    return id === BILINGUAL ? 'both' : 'arabic';
+}
+
+// What a surah opens in from the selection screen
+function selectionMode() {
+    return prefs.textMode || (currentLanguage === 'en' ? 'english' : 'arabic');
+}
+
+function editionForMode(mode) {
+    if (mode === 'english') return ENGLISH_REWAYAH;
+    return mode === 'both' ? BILINGUAL : lastArabicEdition;
+}
+
+// The rewayah chosen in the picker. Kept apart from lastArabicEdition, which
+// follows whatever was opened: "Read along" opens Hafs (what the reciters
+// recite) and must not quietly change a Qaloon reader's choice.
+function pickedRewayah() {
+    return isArabicEdition(prefs.selectedRewayahId) ? prefs.selectedRewayahId : lastArabicEdition;
+}
+
+function selectionEdition() {
+    const mode = selectionMode();
+    return mode === 'arabic' ? pickedRewayah() : editionForMode(mode);
+}
+
+function verseCountOf(editionId, surahOrder) {
+    const edition = quranData.rewayaat && quranData.rewayaat[editionId];
+    const info = edition ? edition.surah_info[String(surahOrder)] : null;
+    return info ? info.verse_count : 0;
+}
+
 const rewayahFontMap = {
     'English': 'font-english',
+    'Bilingual': 'font-bilingual',
     'Bazzi': 'font-bazzi',
     'Doori': 'font-doori',
     'Hafs': 'font-hafs',
@@ -885,11 +1086,17 @@ function primeMushafFont() {
 // <<< ADDED: Function to fetch the combined Quran data --->
 async function fetchQuranData() {
     try {
-        const response = await fetch('quran_data.json'); // Fetch the new merged file
+        // One retry: a phone moving between Wi-Fi and mobile data fails the request
+        // in flight, and without this file the app has no surahs at all.
+        const response = await fetch('quran_data.json').catch(async () => {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            return fetch('quran_data.json');
+        });
         if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
         }
         quranData = await response.json();
+        quranData.rewayaat[BILINGUAL] = quranData.rewayaat.Hafs; // same text, numbering and basmala
         populateSurahs(currentLanguage); // Needs quranData.surahs
         // updateReadableSectionVisibility() indirectly calls populateReadableSurahButtons which needs quranData.surahs
         // displaySurahText needs quranData.rewayaat and quranData.surahs
@@ -907,14 +1114,13 @@ const translations = {
         title: "Quran Player and Reader",
         pageTitle: "Hasana - Quran Player and Reader",
         metaDescription: "Hasana - a modest Quran player and reader with multiple recitations, rewayah readings, and an English translation.",
-        selectReciter: "Select Reciter:",
-        selectSurah: "Select Surah:",
-        selectRewayah: "Select Rewayah:",
+        selectReciter: "Reciter",
+        selectRewayah: "Rewayah",
         sections: "Sections",
-        audible: "Audible",
-        readable: "Readable",
-        fullQuran: "Full",
-        dividedQuran: "Divided",
+        audible: "Listen",
+        readable: "Read",
+        fullQuran: "Surahs",
+        dividedQuran: "Juz",
         readableContentTitle: "Readable Quran Content",
         readablePlaceholder: "This section will display the text of the selected Surah. (Functionality to be added)",
         reciterPlaceholder: " Select Reciter ",
@@ -937,7 +1143,6 @@ const translations = {
         searchEmpty: "No matches found",
         searchError: "Search failed. Check your connection and try again.",
         searchCount: "{n} results",
-        searchCountMore: "Showing first 30 of {n}",
         searchResultTitle: "Surah {name} - Verse {n}",
         speedLabel: "Speed",
         loopToggle: "Loop",
@@ -1014,6 +1219,27 @@ const translations = {
         pdfNextPage: "Next page",
         pdfCanvasLabel: "Rendered Quran page",
         verses: "verses",
+        brandName: "Hasana",
+        play: "Play",
+        pause: "Pause",
+        seekLabel: "Position in the surah",
+        audioPrev: "Previous surah",
+        audioNext: "Next surah",
+        dockClose: "Stop and close the player",
+        volumeLabel: "Volume",
+        readAlong: "Read along",
+        editionSwitchLabel: "Text to show",
+        modeArabic: "Arabic",
+        modeBoth: "Both",
+        modeEnglish: "English",
+        verseJump: "Go to verse",
+        verseJumpRange: "Go to verse (1 to {total})",
+        verseJumpGo: "Go",
+        cancel: "Cancel",
+        searchMore: "Show more",
+        openReference: "Open {ref}",
+        juzName: "Juz {n}",
+        noSurahMatch: "No surah matches that name or number.",
         tocHeader: "Table of Contents",
         downloadMainPdf: "Download Entire Quran in English (PDF)",
         surahLoadError: "Could not load Surah {n}. Please try again.",
@@ -1033,14 +1259,13 @@ const translations = {
         title: "مُشغل وقارئ القرآن الكريم",
         pageTitle: "حسنة - مشغل وقارئ القرآن الكريم",
         metaDescription: "حسنة - مشغل وقارئ للقرآن الكريم: تلاوات متعددة، قراءة المصحف بثماني روايات، الأجزاء الثلاثون، وترجمة إنجليزية للقرآن.",
-        selectReciter: "اختر القارئ:",
-        selectSurah: "اختر السورة:",
-        selectRewayah: "اختر الرواية:",
+        selectReciter: "القارئ",
+        selectRewayah: "الرواية",
         sections: "الأقسام",
-        audible: "مسموع",
-        readable: "مكتوب",
-        fullQuran: "كامل",
-        dividedQuran: "مجزء",
+        audible: "استماع",
+        readable: "قراءة",
+        fullQuran: "السور",
+        dividedQuran: "الأجزاء",
         readableContentTitle: "القرآن الكريم للقراءة",
         readablePlaceholder: "هذا القسم سيعرض نص السورة المختارة. (سيتم إضافة الوظائف لاحقًا)",
         reciterPlaceholder: " اختر القارئ ",
@@ -1063,7 +1288,6 @@ const translations = {
         searchEmpty: "لا توجد نتائج",
         searchError: "تعذّر البحث. تحقق من اتصالك وحاول مجددًا.",
         searchCount: "{n} نتيجة",
-        searchCountMore: "عرض أول 30 من {n}",
         searchResultTitle: "سورة {name} - آية {n}",
         speedLabel: "السرعة",
         loopToggle: "تكرار",
@@ -1141,7 +1365,29 @@ const translations = {
         pdfPrevPage: "الصفحة السابقة",
         pdfNextPage: "الصفحة التالية",
         pdfCanvasLabel: "صفحة القرآن المعروضة",
-        verses: "آيات",
+        verses: "آية",
+        versesFew: "آيات",
+        brandName: "حسنة",
+        play: "تشغيل",
+        pause: "إيقاف مؤقت",
+        seekLabel: "الموضع في السورة",
+        audioPrev: "السورة السابقة",
+        audioNext: "السورة التالية",
+        dockClose: "إيقاف المشغل وإغلاقه",
+        volumeLabel: "مستوى الصوت",
+        readAlong: "تابع القراءة",
+        editionSwitchLabel: "النص المعروض",
+        modeArabic: "العربية",
+        modeBoth: "كلاهما",
+        modeEnglish: "الإنجليزية",
+        verseJump: "الانتقال إلى آية",
+        verseJumpRange: "الانتقال إلى آية (١ إلى {total})",
+        verseJumpGo: "انتقال",
+        cancel: "إلغاء",
+        searchMore: "عرض المزيد",
+        openReference: "فتح {ref}",
+        juzName: "الجزء {n}",
+        noSurahMatch: "لا توجد سورة بهذا الاسم أو الرقم.",
         tocHeader: "الفهرس",
         downloadMainPdf: "تحميل القرآن كاملاً بالإنجليزية (PDF)",
         surahLoadError: "تعذّر تحميل سورة {n}. يرجى المحاولة مرة أخرى.",
@@ -1257,25 +1503,18 @@ function populateRewayahButtons() {
         button.dataset.rewayahId = r.id;
         button.textContent = r.name_ar; // Use Arabic name as requested
 
-        // Set initial active state if this button matches the currently selected Rewayah
-        // or if it's Qaloon and no rewayah is selected
-        // Reading the English translation leaves selectedRewayahId === 'English',
-        // which is no selection as far as the Arabic rewayah picker is concerned -
-        // otherwise no button lit up and the Arabic grid opened the translation.
-        const arabicSelection = selectedRewayahId === ENGLISH_REWAYAH ? null : selectedRewayahId;
-        if (r.id === arabicSelection || (!arabicSelection && r.id === 'Qaloon')) {
-            button.classList.add('active');
-            button.setAttribute('aria-pressed', 'true');
-            selectedRewayahId = r.id; // Ensure selectedRewayahId is set
-        } else {
-            button.setAttribute('aria-pressed', 'false');
-        }
+        const active = r.id === pickedRewayah();
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
 
         button.addEventListener('click', () => {
             // Update selected Rewayah
             selectedRewayahId = r.id;
             prefs.selectedRewayahId = r.id; // ADDED: persist selection
+            lastArabicEdition = r.id;
             savePrefs();
+            populateReadableSurahButtons(); // verse counts differ between rewayat
+            filterSurahButtons();
 
             // Update button active states
             rewayahButtonsContainer.querySelectorAll('.rewayah-button').forEach(btn => {
@@ -1319,9 +1558,8 @@ function updateAudioSource() {
         const paddedSurah = selectedSurah.toString().padStart(3, '0');
         const audioUrl = `${reciter.audioBaseUrl}${paddedSurah}.mp3`;
         audioPlayer.src = audioUrl;
-        // Redundant per spec after src=, kept: fixed the native controls' play/pause
-        // icon on autoplay-next in testing (4da9ac9).
-        audioPlayer.load();
+        // No load() here: it makes the browser fetch metadata despite
+        // preload="none", contacting the audio CDN before anyone presses Play.
 
         // ADDED: keep the download anchor in sync with the current audio source
         if (downloadAudioLink) {
@@ -1344,6 +1582,7 @@ function updateAudioSource() {
     audioPlayer.playbackRate = preferredRate;
 
     updateMediaSessionMetadata(); // keep the lock-screen title/reciter in step
+    renderNowPlaying();
 }
 
 // Single point for "move the audio selection to surah N". The ended handler,
@@ -1351,6 +1590,7 @@ function updateAudioSource() {
 // here, so the prefs write and the saved-position reset can never drift apart.
 function playAudioSurah(order, { autoplay = true } = {}) {
     if (!(order >= 1 && order <= 114)) return false;
+    resumeSeekPending = false; // the saved position belonged to the old surah
     clearAudioPos();
     surahSelect.value = String(order);
     prefs.surah = surahSelect.value;
@@ -1360,13 +1600,98 @@ function playAudioSurah(order, { autoplay = true } = {}) {
     return true;
 }
 
+// --- player UI: the Listen panel and the dock shown everywhere else ---------
+let dockActive = false; // playback was started this visit and not closed
+let seeking = false;    // the reader is dragging the seek bar
+
+function isSectionVisible(id) {
+    return !document.getElementById(id).classList.contains('hidden');
+}
+
+function togglePlayback() {
+    const player = activePlayer();
+    if (player.paused) player.play().catch(() => {});
+    else player.pause();
+}
+
+function setPlayIcon(button, playing) {
+    if (!button) return;
+    button.classList.toggle('is-playing', playing);
+    button.setAttribute('aria-label', translations[currentLanguage][playing ? 'pause' : 'play']);
+}
+
+function renderNowPlaying() {
+    const reciter = reciters.find(r => r.id === reciterSelect.value);
+    const reciterName = reciter ? (currentLanguage === 'ar' ? reciter.name_ar : reciter.name) : '';
+    const order = surahSelect.value;
+    const title = order ? `${localeNum(order)}. ${surahName(order)}` : '';
+    const playing = !audioPlayer.paused;
+    [nowSurah, dockSurah].forEach(el => { if (el) el.textContent = title; });
+    [nowReciter, dockReciter].forEach(el => { if (el) el.textContent = reciterName; });
+    [playToggle, dockPlay].forEach(b => setPlayIcon(b, playing));
+    if (listenList) {
+        listenList.querySelectorAll('.surah-button').forEach(btn => {
+            const current = btn.dataset.surahOrder === order;
+            btn.classList.toggle('current', current);
+            btn.classList.toggle('is-playing', current && playing);
+            if (current) btn.setAttribute('aria-current', 'true');
+            else btn.removeAttribute('aria-current');
+        });
+    }
+    [['audio-prev', 1], ['dock-prev', 1], ['audio-next', 114], ['dock-next', 114]].forEach(([id, edge]) => {
+        document.getElementById(id).disabled = Number(order) === edge;
+    });
+    renderSeek();
+    updateDock();
+}
+
+function renderSeek() {
+    const loaded = audioPlayer.readyState > 0 && isFinite(audioPlayer.duration);
+    // Before anything is loaded, show where playback will pick up from.
+    const saved = resumeSeekPending && audioPos ? audioPos.time : 0;
+    const time = loaded ? audioPlayer.currentTime : saved;
+    const fraction = loaded && audioPlayer.duration ? time / audioPlayer.duration : 0;
+    seekBar.disabled = !loaded;
+    seekTotal.textContent = loaded ? formatTime(audioPlayer.duration) : '-:--';
+    if (!seeking) {
+        seekBar.value = String(Math.round(fraction * 1000));
+        seekCurrent.textContent = formatTime(time);
+        seekBar.setAttribute('aria-valuetext', `${seekCurrent.textContent} / ${seekTotal.textContent}`);
+    }
+    dockProgressFill.style.transform = `scaleX(${fraction})`;
+}
+
+// The dock and the verse bar share the bottom edge and are never both up: only
+// one of the two players can be sounding.
+function updateDock() {
+    if (!playerDock) return;
+    const show = dockActive && !verseAudio.verse && !isSectionVisible('audible-section');
+    playerDock.classList.toggle('hidden', !show);
+    document.body.classList.toggle('has-dock', show || !!verseAudio.verse);
+}
+
+function populateListenList() {
+    if (!listenList || !quranData.surahs) return;
+    listenList.replaceChildren(...quranData.surahs.map(surah => {
+        const row = buildSurahRow(surah, 'Hafs');
+        row.addEventListener('click', () => {
+            if (String(surah.order) === surahSelect.value) togglePlayback();
+            else playAudioSurah(surah.order);
+        });
+        return row;
+    }));
+    filterSurahRows(listenSearchInput, listenList);
+    renderNowPlaying();
+}
+
 // --- Media Session: OS lock-screen / notification controls and metadata ---
 // Without this the lock screen shows "hasana.ca" with no title and only a
 // play/pause button; mobile browsers also need the action handlers before they
 // will keep the audio alive and controllable with the screen off.
 function updateMediaSessionMetadata() {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
-    const surah = (quranData.surahs || []).find(s => String(s.order) === String(surahSelect.value));
+    const order = verseAudio.verse ? verseAudio.surah : surahSelect.value; // whichever is sounding
+    const surah = (quranData.surahs || []).find(s => String(s.order) === String(order));
     const reciter = reciters.find(r => r.id === reciterSelect.value);
     if (!surah || !reciter) {
         navigator.mediaSession.metadata = null;
@@ -1425,6 +1750,7 @@ function setupMediaSession() {
         seekforward: (details) => skipTime(details && details.seekOffset ? details.seekOffset : 10),
         seekto: (details) => {
             if (!details || !isFinite(details.seekTime)) return;
+            if (verseAudio.verse) { versePlayer.currentTime = details.seekTime; return; }
             if (details.fastSeek && audioPlayer.fastSeek) {
                 audioPlayer.fastSeek(details.seekTime);
             } else {
@@ -1499,36 +1825,75 @@ function checkSleepTimer() {
     renderSleepStatus();
 }
 
-// Function to display the Surah selection UI
-function showSurahSelectionUI() {
-    resetReadingPlayback(); // the reading view is closing
-    const isEnglishUi = currentLanguage === 'en';
-    if (readablePlaceholder) readablePlaceholder.classList.add('hidden');
-    // The rewayah picker is Arabic-only: the translation is a single edition.
-    if (rewayahSelectorContainer) rewayahSelectorContainer.classList.toggle('hidden', isEnglishUi);
-    if (englishEditionBar) englishEditionBar.classList.toggle('hidden', !isEnglishUi);
-    if (englishCredit) englishCredit.textContent = translations[currentLanguage].englishCredit;
-    if (surahButtonsContainer) surahButtonsContainer.classList.remove('hidden');
-    if (surahSearchWrap) surahSearchWrap.classList.remove('hidden'); // ADDED: surah search
-    if (surahTextDisplayContainer) surahTextDisplayContainer.classList.add('hidden');
-    populateReadableSurahButtons(); // Repopulate Surah buttons
-    filterSurahButtons(); // ADDED: re-apply any active search query
-    if (!isEnglishUi) populateRewayahButtons(); // Populate Rewayah buttons
-    if (validationMessageElement) {
-        validationMessageElement.classList.add('hidden');
-        validationMessageElement.textContent = '';
-    }
-    if (surahNavigationHeader) surahNavigationHeader.classList.add('hidden');
-    if (pdfViewerContainer) pdfViewerContainer.classList.add('hidden');
-    if (backToSurahSelectButton) backToSurahSelectButton.classList.add('hidden');
-    updateResumeButton(); // ADDED
-    prefs.ui.view = 'selection'; // ADDED: session restore knows we left the reading view
-    savePrefs(); // ADDED
+function activeReadableTab() {
+    const button = document.querySelector('.readable-nav-button.active');
+    return button ? button.dataset.readableSection : 'full-quran';
 }
 
+// Function to display the selection UI: the surah list or the juz grid,
+// whichever tab is active. The single place that decides what is on it.
+function showSurahSelectionUI() {
+    resetReadingPlayback(); // the reading view is closing
+    const surahs = activeReadableTab() === 'full-quran';
+    const mode = selectionMode();
+    const show = (el, on) => { if (el) el.classList.toggle('hidden', !on); };
+    show(readablePlaceholder, false);
+    show(document.getElementById('selection-edition-switch'), surahs);
+    show(rewayahSelectorContainer, surahs && mode === 'arabic');
+    show(englishEditionBar, surahs && mode !== 'arabic');
+    show(openPdfEditionButton, currentLanguage === 'en'); // the PDF viewer is English-only
+    show(surahButtonsContainer, surahs);
+    show(surahSearchWrap, surahs);
+    show(document.getElementById('divided-quran-container'), !surahs);
+    show(surahTextDisplayContainer, false);
+    show(surahNavigationHeader, false);
+    show(pdfViewerContainer, false);
+    show(validationMessageElement, false);
+    if (englishCredit) englishCredit.textContent = translations[currentLanguage].englishCredit;
+    if (surahs) {
+        populateRewayahButtons();
+        populateReadableSurahButtons();
+        filterSurahButtons(); // re-apply any active search query
+    } else {
+        populateJuzButtons();
+    }
+    renderTextModeSwitches();
+    updateReadableToggleVisibility();
+    updateResumeButton();
+    prefs.ui.view = 'selection'; // session restore knows we left the reading view
+    savePrefs();
+}
+
+// The Surahs/Juz tabs belong to the selection screen, not to an open text
 function updateReadableToggleVisibility() {
     const readableToggle = document.querySelector('.readable-toggle');
-    if (readableToggle) readableToggle.classList.toggle('hidden', currentLanguage === 'en');
+    const open = [surahTextDisplayContainer, pdfViewerContainer].some(el => el && !el.classList.contains('hidden'));
+    if (readableToggle) readableToggle.classList.toggle('hidden', open);
+}
+
+// Arabic / Both / English, on the selection screen and in the reading toolbar
+function renderTextModeSwitches() {
+    const reading = currentReadingKind === 'surah';
+    document.getElementById('reading-edition-switch').classList.toggle('hidden', !reading);
+    [['selection-edition-switch', selectionMode()], ['reading-edition-switch', modeOfEdition(selectedRewayahId)]].forEach(([id, mode]) => {
+        document.querySelectorAll(`#${id} [data-text-mode]`).forEach(btn => {
+            const active = btn.dataset.textMode === mode;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
+        });
+    });
+}
+
+let openingVerse = null; // the verse the load in progress will land on
+
+// Swap the open surah to another edition without losing the verse
+function reopenInEdition(edition) {
+    // Mid-load there is nothing on screen to measure; use where that load is headed
+    const verse = clampVerseToEdition(openingVerse || currentReadingVerse(), edition, currentSurahOrder);
+    selectedRewayahId = edition;
+    if (verse && verse > 1) pendingVerseScroll = verse;
+    appViewState = { view: 'surah', surah: currentSurahOrder, rewayah: edition, verse: verse > 1 ? verse : undefined };
+    displaySurahText(edition, currentSurahOrder);
 }
 
 // Function to display the Surah text UI
@@ -1540,6 +1905,9 @@ function showSurahTextUI() {
     if (englishEditionBar) englishEditionBar.classList.add('hidden');
     if (surahTextDisplayContainer) surahTextDisplayContainer.classList.remove('hidden');
     if (pdfViewerContainer) pdfViewerContainer.classList.add('hidden');
+    ['selection-edition-switch', 'divided-quran-container'].forEach(id => document.getElementById(id).classList.add('hidden'));
+    renderTextModeSwitches();
+    updateReadableToggleVisibility();
     updateResumeButton(); // ADDED: hide resume while reading
     updateJuzReadToggle(); // ADDED: the khatma read/unread button is juz-view only
     renderVerseAudioBar(); // ADDED: verse-by-verse is surah-view only
@@ -1606,6 +1974,101 @@ function updateNavigationButtons(currentSurahOrder) {
     nextSurahButton.setAttribute('aria-label', translations[currentLanguage].nextSurahLabel.replace('{name}', nextName));
 }
 
+async function fetchVerseText(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status} for ${path}`);
+    return response.text();
+}
+
+function bareArabicName(surah) {
+    return surah.name_ar.startsWith('سورة ') ? surah.name_ar.substring(5) : surah.name_ar;
+}
+
+// "83 verses" / "٨٣ آية" / "٧ آيات" - Arabic counts 3 to 10 with the plural
+function versesLabel(count) {
+    const t = translations[currentLanguage];
+    const few = currentLanguage === 'ar' && new Intl.PluralRules('ar').select(count) === 'few';
+    return `${localeNum(count)} ${few ? t.versesFew : t.verses}`;
+}
+
+// The name and the details are separate elements on purpose: as one string, an
+// Arabic name followed by "(83 verses)" came out scrambled by the bidi algorithm.
+function renderReadingTitle(name, lang, details) {
+    const title = document.getElementById('surah-display-title');
+    const main = document.createElement('span');
+    main.className = 'title-name';
+    main.lang = lang;
+    main.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    main.textContent = name;
+    title.replaceChildren(main);
+    title.removeAttribute('lang');
+    title.removeAttribute('dir');
+    if (details.length) {
+        const meta = document.createElement('span');
+        meta.className = 'title-meta';
+        meta.textContent = details.join(' · ');
+        title.appendChild(meta);
+    }
+    title.classList.remove('hidden');
+}
+
+// --- reading position: the sticky bar, go-to-verse and the end-of-text nav ---
+let progressTimer = null;
+
+function updateReadingProgress() {
+    if (!currentReadingKind || surahTextDisplay.classList.contains('hidden')) return;
+    const rect = surahTextDisplay.getBoundingClientRect();
+    const span = rect.height - (window.innerHeight - readingTop());
+    const done = span > 0 ? (readingTop() - rect.top) / span : 1;
+    readingProgressFill.style.transform = `scaleX(${Math.min(1, Math.max(0, done))})`;
+
+    const total = currentReadingKind === 'surah' ? verseCountForCurrentSurah() : 0;
+    verseJumpButton.classList.toggle('hidden', !total);
+    if (!total) return;
+    const verse = currentReadingVerse();
+    if (!verse) return; // cannot tell from here; keep what is shown
+    const position = translations[currentLanguage].versePosition
+        .replace('{n}', localeNum(verse)).replace('{total}', localeNum(total));
+    verseJumpButton.textContent = `${localeNum(verse)} / ${localeNum(total)}`;
+    verseJumpButton.setAttribute('aria-label', `${position}. ${translations[currentLanguage].verseJump}`);
+    if (prefs.readingState && prefs.readingState.kind === 'surah') prefs.readingState.verse = verse; // saved with the scroll offset
+}
+
+function openVerseJump() {
+    const total = verseCountForCurrentSurah();
+    if (!total || !verseJumpDialog.showModal) return;
+    document.getElementById('verse-jump-label').textContent =
+        translations[currentLanguage].verseJumpRange.replace('{total}', localeNum(total));
+    verseJumpInput.value = '';
+    verseJumpInput.setCustomValidity('');
+    verseJumpDialog.returnValue = '';
+    verseJumpDialog.showModal();
+}
+
+// Previous / next at the end of the text, for a surah or a juz
+function readingNeighbour(delta) {
+    const juz = currentReadingKind === 'juz';
+    const target = (juz ? currentJuzNumber : currentSurahOrder) + delta;
+    if (target < 1 || target > (juz ? 30 : 114)) return null;
+    return juz ? { view: 'juz', juz: target } : { view: 'surah', surah: target, rewayah: selectedRewayahId };
+}
+
+function renderReadingEnd() {
+    const juz = currentReadingKind === 'juz';
+    [[endPrevButton, -1], [endNextButton, 1]].forEach(([button, delta]) => {
+        const state = readingNeighbour(delta);
+        button.classList.toggle('hidden', !state);
+        if (!state) return;
+        const name = juz ? translations[currentLanguage].juzName.replace('{n}', localeNum(state.juz)) : surahName(state.surah);
+        // \u2190/\u2192 point the way the text runs in each language
+        const back = delta < 0;
+        const arrow = back === (currentLanguage === 'en') ? '\u2190' : '\u2192';
+        button.textContent = back ? `${arrow} ${name}` : `${name} ${arrow}`;
+    });
+    endJuzReadButton.classList.toggle('hidden', !juz);
+    readingEnd.classList.remove('hidden');
+}
+
 // Modify the displaySurahText function to include the navigation update
 async function displaySurahText(rewayahId, surahOrder) {
     resetReadingPlayback(); // a new text invalidates any running recitation
@@ -1622,6 +2085,7 @@ async function displaySurahText(rewayahId, surahOrder) {
     // set for whichever surah the reader opens next.
     const verseToScroll = pendingVerseScroll;
     pendingVerseScroll = null;
+    openingVerse = verseToScroll;
     clearVerseHighlight(); // cancel any pending fade-restore from the previous surah
 
     const loadingKey = translations[currentLanguage].loading;
@@ -1670,8 +2134,9 @@ async function displaySurahText(rewayahId, surahOrder) {
     const filePath = `${rewayahData.path}/${surahOrder}.txt`; // Path from Rewayah data
     const rewayahFontClass = rewayahFontMap[rewayahId] || '';
     const isEnglish = rewayahId === ENGLISH_REWAYAH;
+    const isBilingual = rewayahId === BILINGUAL;
     // Remember the rewayah to return to when the reader flips back to Arabic.
-    if (!isEnglish) lastArabicEdition = rewayahId;
+    if (isArabicEdition(rewayahId)) lastArabicEdition = rewayahId;
     // The translation renders in the UI font, so there is no mushaf face to wait for.
     const fontReady = isEnglish ? Promise.resolve() : primeMushafFont();
 
@@ -1702,19 +2167,18 @@ async function displaySurahText(rewayahId, surahOrder) {
     }
 
     // 2. Handle Title display
-    const displayedTitle = isEnglish ? generalSurahInfo.name_en : surahTitle;
-    surahTitleDisplayElement.textContent = `${displayedTitle} (${localeNum(verseCount)} ${translations[currentLanguage].verses})`;
-    surahTitleDisplayElement.lang = isEnglish ? 'en' : 'ar';
-    surahTitleDisplayElement.dir = isEnglish ? 'ltr' : 'rtl';
-    surahTitleDisplayElement.classList.remove('hidden');
+    const arabicUi = currentLanguage === 'ar';
+    const meta = [versesLabel(verseCount), arabicUi ? generalSurahInfo.type : generalSurahInfo.type_en];
+    if (!isEnglish && !arabicUi) meta.unshift(generalSurahInfo.name_en);
+    renderReadingTitle(isEnglish ? generalSurahInfo.name_en : bareArabicName(generalSurahInfo), isEnglish ? 'en' : 'ar', meta);
+    if (readingBarTitle) readingBarTitle.textContent = surahName(surahOrder);
     // --- End Display Logic ---
 
     try {
-        const response = await fetch(filePath);
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status} for ${filePath}`);
-        }
-        const text = await response.text();
+        const [text, translation] = await Promise.all([
+            fetchVerseText(filePath),
+            isBilingual ? fetchVerseText(`${quranData.rewayaat[ENGLISH_REWAYAH].path}/${surahOrder}.txt`) : null
+        ]);
         if (requestSeq !== displayRequestSeq) return; // ADDED: stale load, ignore
 
         // Apply font class to the MAIN text container
@@ -1726,6 +2190,8 @@ async function displaySurahText(rewayahId, surahOrder) {
         // Display ONLY the Surah text
         if (isEnglish) {
             renderEnglishVerses(text);
+        } else if (isBilingual) {
+            renderBilingualVerses(text, translation);
         } else {
             surahTextDisplay.textContent = withAyahMarks(text.trim());
         }
@@ -1760,13 +2226,18 @@ async function displaySurahText(rewayahId, surahOrder) {
         hideReadingSkeleton();
 
         currentReadingScrollKey = `surah-${currentSurahOrder}-${rewayahId}`;
-        restoreReadingScroll(currentReadingScrollKey);
         if (verseToScroll) {
             highlightVerse(verseToScroll); // deep-linked verse jump (scroll + highlight)
+        } else {
+            restoreReadingScroll(currentReadingScrollKey);
         }
+        openingVerse = null;
+        renderReadingEnd();
+        updateReadingProgress();
 
     } catch (error) {
         if (requestSeq !== displayRequestSeq) return; // ADDED: stale load, ignore
+        openingVerse = null;
         console.error(`Could not fetch or display Surah text from ${filePath}:`, error);
         hideReadingSkeleton(); // otherwise the placeholder animates over a failed load forever
         surahTextDisplay.textContent = translations[currentLanguage].surahLoadError.replace('{n}', surahOrder);
@@ -1784,6 +2255,30 @@ async function displaySurahText(rewayahId, surahOrder) {
 }
 // --- END MODIFICATION ---
 
+// One row of a surah list: number, name, details, and the Arabic name beside an
+// English one. Shared by the reading and listening lists.
+function buildSurahRow(surah, editionId) {
+    const arabicUi = currentLanguage === 'ar';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'surah-button';
+    button.dataset.surahOrder = surah.order;
+    button.dataset.searchKey = [surah.order, localeNum(surah.order), ...surahNameKeys(surah)].join(' ');
+    const add = (parent, className, text) => {
+        const el = document.createElement('span');
+        el.className = className;
+        el.textContent = text;
+        parent.appendChild(el);
+        return el;
+    };
+    add(button, 'row-num', localeNum(surah.order));
+    const main = add(button, 'row-main', '');
+    add(main, 'row-name', surahName(surah.order));
+    add(main, 'row-meta', `${versesLabel(verseCountOf(editionId, surah.order))} · ${arabicUi ? surah.type : surah.type_en}`);
+    if (!arabicUi) add(button, 'row-arabic', bareArabicName(surah)).lang = 'ar';
+    return button;
+}
+
 // Function to populate Surah buttons in the readable section
 function populateReadableSurahButtons() {
     if (!surahButtonsContainer) return;
@@ -1795,31 +2290,10 @@ function populateReadableSurahButtons() {
         return;
     }
     quranData.surahs.forEach(surah => {
-        const button = document.createElement('button');
-        button.classList.add('surah-button');
-        button.dataset.surahOrder = surah.order;
-        button.textContent = currentLanguage === 'en'
-            ? `${surah.order}. ${surah.name_en}`
-            : `${surah.order}. سورة ${surah.name_ar}`;
-        button.lang = currentLanguage === 'en' ? 'en' : 'ar';
-        // ADDED: searchable key (number + Arabic name + English name)
-        button.dataset.searchKey = `${surah.order} ${surah.name_ar} ${surah.name_en}`.toLowerCase();
-        
+        const button = buildSurahRow(surah, selectionEdition());
         button.addEventListener('click', () => {
-            const surahOrder = button.dataset.surahOrder;
-            if (validationMessageElement) validationMessageElement.classList.add('hidden');
-            validationMessageElement.textContent = '';
-
-            // English has one edition and no rewayah selector, so nothing to validate
-            const edition = currentLanguage === 'en' ? ENGLISH_REWAYAH : selectedRewayahId;
-            if (!edition) {
-                validationMessageElement.textContent = translations[currentLanguage].rewayahValidationMsg;
-                if (validationMessageElement) validationMessageElement.classList.remove('hidden');
-                return;
-            }
-            applyViewState({ view: 'surah', surah: parseInt(surahOrder, 10), rewayah: edition }, 'push');
+            applyViewState({ view: 'surah', surah: surah.order, rewayah: selectionEdition() }, 'push');
         });
-        
         surahButtonsContainer.appendChild(button);
     });
 }
@@ -1850,6 +2324,7 @@ function updateReadableSectionVisibility() {
         if (surahTextDisplayContainer) surahTextDisplayContainer.classList.add('hidden');
         if (pdfViewerContainer) pdfViewerContainer.classList.add('hidden');
         updateResumeButton(); // ADDED
+        ['selection-edition-switch', 'divided-quran-container'].forEach(id => document.getElementById(id).classList.add('hidden'));
         // Optionally clear dynamic content if needed
         if (surahButtonsContainer) surahButtonsContainer.innerHTML = '';
         if (rewayahButtonsContainer) rewayahButtonsContainer.innerHTML = '';
@@ -1865,9 +2340,6 @@ function setupEnglishReadableView() {
     // English mode, on top of a PDF load that is still running.
     displayRequestSeq++;
 
-    // The Arabic mushaf toggle (Full/Divided) only applies to the Arabic view
-    const readableToggle = document.querySelector('.readable-toggle');
-    if (readableToggle) readableToggle.classList.add('hidden');
 
     // Hide Arabic specific elements
     if (rewayahSelectorContainer) rewayahSelectorContainer.classList.add('hidden');
@@ -1877,8 +2349,11 @@ function setupEnglishReadableView() {
     if (surahTextDisplayContainer) surahTextDisplayContainer.classList.add('hidden');
     if (readablePlaceholder) readablePlaceholder.classList.add('hidden');
 
+    ['selection-edition-switch', 'divided-quran-container'].forEach(id => document.getElementById(id).classList.add('hidden'));
+
     // Show PDF viewer container
     pdfViewerContainer.classList.remove('hidden');
+    updateReadableToggleVisibility();
 
     // Load the currently selected PDF document (or default)
     loadPdfDocument(currentPdfUrl); 
@@ -2203,6 +2678,7 @@ function switchLanguage(lang) {
 
     currentLanguage = lang;
     prefs.language = lang; // ADDED: persist language choice
+    if (prefs.textMode !== 'both') prefs.textMode = null; // follow the interface again
     savePrefs();
 
     // Update HTML lang and dir
@@ -2230,6 +2706,7 @@ function switchLanguage(lang) {
     populateReciters(lang);
     // Update Surah dropdown language
     populateSurahs(lang); // Uses quranData internally now
+    populateListenList();
 
     // Update button active state
     langButtons.forEach(button => {
@@ -2251,14 +2728,13 @@ function switchLanguage(lang) {
         // stays put (the Juz text is Arabic-only, so there is nothing to swap).
         if (!surahTextDisplayContainer.classList.contains('hidden')) {
             if (currentReadingKind === 'surah' && currentSurahOrder) {
-                const target = lang === 'en' ? ENGLISH_REWAYAH : lastArabicEdition;
-                const verse = clampVerseToEdition(currentReadingVerse(), target, currentSurahOrder);
-                selectedRewayahId = target;
-                prefs.selectedRewayahId = target;
-                if (verse) pendingVerseScroll = verse;
-                appViewState = { view: 'surah', surah: currentSurahOrder, rewayah: target, verse: verse || undefined };
-                displaySurahText(target, currentSurahOrder);
-            } else if (currentReadingKind !== 'juz') {
+                reopenInEdition(selectedRewayahId === BILINGUAL
+                    ? BILINGUAL
+                    : (lang === 'en' ? ENGLISH_REWAYAH : lastArabicEdition));
+            } else if (currentReadingKind === 'juz') {
+                renderJuzTitle(currentJuzNumber);
+                renderReadingEnd();
+            } else {
                 showSurahSelectionUI();
             }
         } else {
@@ -2326,10 +2802,11 @@ function switchSection(sectionId, options = {}) {
         // If switching AWAY from readable section, ensure PDF viewer is hidden
         resetReadingPlayback();
         if (pdfViewerContainer) pdfViewerContainer.classList.add('hidden');
-         // Hide other readable elements if needed (handled by existing logic)
+        // Hide other readable elements if needed (handled by existing logic)
     updateReadableSectionVisibility();
     }
     updateReadableToggleVisibility();
+    updateDock(); // the dock stands in for the player outside the Listen section
     // END ADDITION
     scrollToTopSmooth(); // ADDED: section switch scrolls to top of main
 
@@ -2408,6 +2885,13 @@ function applyViewState(state, mode) {
         }
     }
 
+    if (state.view === 'listen') {
+        switchSection('audible-section');
+        appViewState = state;
+        syncUrlOr(mode, state);
+        return;
+    }
+
     if (state.view === 'search') {
         switchSection('search-section');
         appViewState = state;
@@ -2425,7 +2909,10 @@ function applyViewState(state, mode) {
     switchSection('readable-section');
 
     if (state.view === 'surah') {
-        if (state.rewayah && isKnownEdition(state.rewayah)) selectedRewayahId = state.rewayah;
+        // A link with no (or an unknown) edition opens what this reader would get by
+        // tapping the surah, and the URL then says which one that was.
+        selectedRewayahId = isKnownEdition(state.rewayah) ? state.rewayah : selectionEdition();
+        state = { ...state, rewayah: selectedRewayahId };
         const order = parseInt(state.surah, 10);
         if (!isNaN(order) && order >= 1 && order <= 114) {
             // displaySurahText consumes pendingVerseScroll, so it must be set first
@@ -2442,20 +2929,11 @@ function applyViewState(state, mode) {
             showSurahSelectionUI();
         }
     } else {
-        // selection (or unknown): show the readable selection UI
-        if (currentLanguage === 'en') {
-            setupEnglishReadableView();
-        } else if (state.sub === 'divided-quran' || state.sub === 'full-quran') {
-            // Both toggle tabs must go through switchReadableSection: it is the
-            // only thing that hides the OTHER container and moves .active /
-            // aria-current between the two buttons. 'full-quran' used to fall
-            // through to showSurahSelectionUI(), which shows the surah grid but
-            // never hides the juz grid - so tapping مجزء then كامل left both
-            // grids stacked on screen with the toggle still highlighting مجزء.
-            switchReadableSection(state.sub);
-        } else {
-            showSurahSelectionUI();
-        }
+        // selection (or unknown). Both tabs go through switchReadableSection: it
+        // is what moves .active / aria-current and clears the reading trackers.
+        // English used to open the PDF viewer here, so Back from any English
+        // surah landed on a 27MB PDF instead of the surah list.
+        switchReadableSection(state.sub || activeReadableTab());
     }
 
     // switchSection may have rewritten appViewState; mirror the applied state
@@ -2465,6 +2943,7 @@ function applyViewState(state, mode) {
 
 window.addEventListener('popstate', (event) => {
     if (!quranData || !quranData.surahs) return; // data not ready yet
+    if (!event.state && window.location.hash) return; // "Skip to content", not a view change
     const state = event.state && event.state.view ? event.state : { view: 'selection' };
     applyViewState(state, 'none');
 });
@@ -2562,6 +3041,11 @@ function updateDynamicLanguage(lang) {
         updateNavigationButtons(currentSurahOrder);
     }
 
+    if (listenSearchInput) listenSearchInput.placeholder = translations[lang].searchSurahPlaceholder;
+    renderNowPlaying();
+    renderTextModeSwitches();
+    updateResumeButton(); // its label names the surah
+    updateReadingProgress();
     updateAudioResumeHint(); // refresh the resume hint in the new language
 }
 
@@ -2604,6 +3088,13 @@ function updateResumeButton() {
     const onSelectionScreen = selectionVisible || dividedVisible;
     const show = prefs.readingState && onSelectionScreen;
     resumeReadingButton.classList.toggle('hidden', !show);
+    if (show && quranData.surahs) {
+        const { kind, id, verse } = prefs.readingState;
+        const place = kind === 'juz'
+            ? translations[currentLanguage].juzName.replace('{n}', localeNum(id))
+            : (verse > 1 ? verseLabel(id, verse) : surahName(id));
+        resumeReadingButton.textContent = `${translations[currentLanguage].resumeReading}: ${place}`;
+    }
     if (bookmarksPanel) {
         bookmarksPanel.classList.toggle('hidden', !(onSelectionScreen && prefs.bookmarks.length));
     }
@@ -2700,7 +3191,7 @@ function renderBookmarks() {
 // Verse numbering: the per-ayah files follow the Hafs (Kufan) count. Six of the
 // eight rewayat number verses differently, so the control only appears for the
 // editions that share that count.
-const HAFS_NUMBERED_EDITIONS = ['Hafs', 'Shouba', ENGLISH_REWAYAH];
+const HAFS_NUMBERED_EDITIONS = ['Hafs', 'Shouba', ENGLISH_REWAYAH, BILINGUAL];
 
 let versePlayer = null;
 const verseAudio = {
@@ -2736,6 +3227,7 @@ function getVersePlayer() {
     if (versePlayer) return versePlayer;
     versePlayer = new Audio();
     versePlayer.preload = 'auto';
+    versePlayer.volume = audioPlayer.volume;
     versePlayer.addEventListener('ended', handleVerseAudioEnded);
     versePlayer.addEventListener('error', () => {
         if (!versePlayer.getAttribute('src')) return;
@@ -2769,12 +3261,11 @@ function playVerseAudio(verse) {
     player.play().catch(() => {});
     highlightVerse(verse, { persist: true });
     renderVerseAudioBar();
+    updateMediaSessionMetadata();
 }
 
 function verseCountForCurrentSurah() {
-    const edition = quranData.rewayaat[selectedRewayahId];
-    const info = edition && edition.surah_info ? edition.surah_info[String(currentSurahOrder)] : null;
-    return info ? info.verse_count : 0;
+    return verseCountOf(selectedRewayahId, currentSurahOrder);
 }
 
 function handleVerseAudioEnded() {
@@ -2824,11 +3315,13 @@ function stopVerseAudio() {
     verseAudio.loopEnd = null;
     removeVerseHighlight();
     renderVerseAudioBar();
+    updateMediaSessionMetadata();
 }
 
 function renderVerseAudioBar() {
     const active = !!(verseAudio.verse && versePlayer && versePlayer.getAttribute('src'));
     if (verseAudioBar) verseAudioBar.classList.toggle('hidden', !active);
+    updateDock();
     if (verseAudioToggle) {
         verseAudioToggle.classList.toggle('hidden', !verseAudioAvailable());
         verseAudioToggle.classList.toggle('active', active);
@@ -2937,6 +3430,7 @@ function updateJuzReadToggle() {
     juzReadToggle.textContent = read
         ? translations[currentLanguage].markJuzUnread
         : translations[currentLanguage].markJuzRead;
+    endJuzReadButton.textContent = juzReadToggle.textContent;
     juzReadToggle.classList.toggle('active', read);
     juzReadToggle.setAttribute('aria-pressed', String(read));
 }
@@ -2980,11 +3474,11 @@ function offsetFromPoint(x, y) {
 function currentReadingVerse() {
     if (currentReadingKind !== 'surah' || !surahTextDisplay) return null;
 
-    if (isEnglishReadingView()) {
+    if (isVerseBlockView()) {
         const marked = surahTextDisplay.querySelector('.verse-highlight');
         if (marked && marked.dataset.verse) return parseInt(marked.dataset.verse, 10);
-        for (const el of surahTextDisplay.querySelectorAll('.verse-en')) {
-            if (el.getBoundingClientRect().bottom > 0) return parseInt(el.dataset.verse, 10);
+        for (const el of surahTextDisplay.querySelectorAll('[data-verse]')) {
+            if (el.getBoundingClientRect().bottom > readingTop() + 4) return parseInt(el.dataset.verse, 10);
         }
         return null;
     }
@@ -3010,9 +3504,11 @@ function currentReadingVerse() {
 
     const rect = surahTextDisplay.getBoundingClientRect();
     if (rect.height === 0) return null;
+    if (rect.top >= readingTop()) return 1; // the start of the text is still on screen
     // A point inside the text, as near the top of what is on screen as possible.
     const x = rect.left + rect.width / 2;
-    const y = Math.min(Math.max(rect.top + 4, 8), window.innerHeight - 8);
+    // Below the sticky bar, which would otherwise be what the hit test finds.
+    const y = Math.min(Math.max(rect.top + 4, readingTop() + 8), window.innerHeight - 8);
     const offset = offsetFromPoint(x, y);
     return offset === null ? null : verseAtOffset(raw, offset);
 }
@@ -3062,7 +3558,7 @@ function handleVerseTap(event) {
     if (currentReadingKind !== 'surah') return; // Juz view restarts verse numbers per surah
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed) return; // the user is selecting text, not tapping a verse
-    if (isEnglishReadingView()) {
+    if (isVerseBlockView()) {
         // English verses are elements, so the tapped one is simply the ancestor
         const block = event.target.closest('[data-verse]');
         if (!block) return;
@@ -3080,17 +3576,19 @@ async function copyCurrentVerse() {
     if (!verseActionsTarget) return;
     const { surah, verse, rewayah } = verseActionsTarget;
     let text;
-    if (rewayah === ENGLISH_REWAYAH) {
+    if (isVerseBlockView()) {
+        // .verse-num is presentation, not part of the translation
         const block = surahTextDisplay.querySelector(`[data-verse="${verse}"]`);
-        // the leading number span is presentation, not part of the translation
-        text = block ? block.textContent.replace(/^\s*\d+\s*/, '').trim() : '';
+        text = block
+            ? Array.from(block.querySelectorAll('.verse-ar, .verse-text'), el => el.textContent.trim()).join('\n')
+            : '';
     } else {
         const range = verseRange(surahTextDisplay.textContent, verse);
         text = range ? surahTextDisplay.textContent.slice(range.start, range.end).trim() : '';
     }
     if (!text) return;
     const link = `${window.location.origin}${urlForState({ view: 'surah', surah, rewayah, verse })}`;
-    const credit = rewayah === ENGLISH_REWAYAH ? `\n${translations[currentLanguage].englishCredit}` : '';
+    const credit = isArabicEdition(rewayah) ? '' : `\n${translations[currentLanguage].englishCredit}`;
     const ok = await copyTextToClipboard(`${text}\n\n${verseLabel(surah, verse)}${credit}\n${link}`);
     if (readingStatus) {
         readingStatus.textContent = ok
@@ -3149,13 +3647,42 @@ async function handleShareClick() {
 }
 
 function filterSurahButtons() {
-    if (!surahSearchInput || !surahButtonsContainer) return;
-    const query = surahSearchInput.value.trim().toLowerCase();
-    surahButtonsContainer.querySelectorAll('.surah-button').forEach(btn => {
-        const searchKey = btn.dataset.searchKey || '';
-        const matches = !query || searchKey.includes(query);
+    filterSurahRows(surahSearchInput, surahButtonsContainer);
+}
+
+function filterSurahRows(input, list) {
+    if (!input || !list) return;
+    const raw = toWesternDigits(input.value.trim());
+    // "2:255" narrows to the surah; Enter then opens the verse itself
+    const reference = /[:\s]\d+$/.test(raw) ? parseReference(raw) : null;
+    const query = foldName(raw);
+    let shown = 0;
+    list.querySelectorAll('.surah-button').forEach(btn => {
+        const matches = reference
+            ? Number(btn.dataset.surahOrder) === reference.surah
+            : !query || btn.dataset.searchKey.includes(query);
         btn.classList.toggle('hidden', !matches);
+        if (matches) shown++;
     });
+    let empty = list.querySelector('.no-match');
+    if (!shown && !empty) {
+        empty = document.createElement('p');
+        empty.className = 'no-match';
+        empty.setAttribute('role', 'status');
+        list.appendChild(empty);
+    }
+    if (empty) {
+        empty.textContent = translations[currentLanguage].noSurahMatch;
+        empty.classList.toggle('hidden', shown > 0);
+    }
+}
+
+// Enter opens the typed reference, or the first row still showing
+function submitSurahFilter(input, list) {
+    const reference = parseReference(input.value);
+    if (reference && list === surahButtonsContainer) { openReference(reference); return; }
+    const first = list.querySelector('.surah-button:not(.hidden)');
+    if (first && input.value.trim()) first.click();
 }
 
 // Focus trap + Escape for the mobile TOC drawer
@@ -3212,20 +3739,19 @@ function handleGlobalKeydown(event) {
     }
     if (!isShortcutSafeTarget(event.target)) return;
 
+    // While reading, Space and the arrows keep their normal browser meaning until
+    // a recitation has actually been started.
+    const playerInUse = verseAudio.verse || dockActive || isSectionVisible('audible-section');
     if (event.key === ' ') {
-        if (audioPlayer.src) {
+        if (playerInUse) {
             event.preventDefault();
-            if (audioPlayer.paused) {
-                audioPlayer.play().catch(() => {});
-            } else {
-                audioPlayer.pause();
-            }
+            togglePlayback();
         }
         return;
     }
 
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        if (audioPlayer.src && audioPlayer.readyState) {
+        if (playerInUse && activePlayer().readyState) {
             event.preventDefault();
             skipTime(event.key === 'ArrowLeft' ? -10 : 10);
         }
@@ -3233,13 +3759,10 @@ function handleGlobalKeydown(event) {
     }
 
     if (event.key === '[' || event.key === ']') {
-        const readingOpen = surahTextDisplayContainer && !surahTextDisplayContainer.classList.contains('hidden');
-        if (readingOpen && currentSurahOrder) {
+        const target = currentReadingKind === 'surah' ? readingNeighbour(event.key === '[' ? -1 : 1) : null;
+        if (target) {
             event.preventDefault();
-            const targetOrder = event.key === '[' ? currentSurahOrder - 1 : currentSurahOrder + 1;
-            if (targetOrder >= 1 && targetOrder <= 114) {
-                displaySurahText(selectedRewayahId || 'Qaloon', targetOrder);
-            }
+            applyViewState(target, 'push'); // keeps the URL and Back in step
         }
     }
 }
@@ -3248,16 +3771,113 @@ function handleGlobalKeydown(event) {
 // --- Event Listeners ---
 
 reciterSelect.addEventListener('change', () => { // MODIFIED: persist selection
+    const wasPlaying = !audioPlayer.paused;
     prefs.reciter = reciterSelect.value;
     savePrefs();
+    resumeSeekPending = false;
     clearAudioPos(); // ADDED: changing reciter resets the saved audio position
     updateAudioSource();
+    if (wasPlaying) audioPlayer.play().catch(() => {}); // same surah, new voice
 });
-surahSelect.addEventListener('change', () => { // MODIFIED: persist selection
-    prefs.surah = surahSelect.value;
+// --- player controls: Listen panel + dock ---
+const stepSurah = (delta) => playAudioSurah(parseInt(surahSelect.value, 10) + delta, { autoplay: !audioPlayer.paused });
+[['play-toggle', togglePlayback], ['dock-play', togglePlayback],
+    ['audio-prev', () => stepSurah(-1)], ['dock-prev', () => stepSurah(-1)],
+    ['audio-next', () => stepSurah(1)], ['dock-next', () => stepSurah(1)],
+    ['dock-open', () => switchToSection('audible-section')],
+    ['dock-close', () => { audioPlayer.pause(); dockActive = false; updateDock(); }],
+    // The reciters recite Hafs, so that is the text to follow them in.
+    ['read-along', () => applyViewState({
+        view: 'surah', surah: parseInt(surahSelect.value, 10),
+        rewayah: currentLanguage === 'en' || selectionMode() === 'both' ? BILINGUAL : 'Hafs'
+    }, 'push')]
+].forEach(([id, handler]) => document.getElementById(id).addEventListener('click', handler));
+
+seekBar.addEventListener('input', () => {
+    seeking = true;
+    if (isFinite(audioPlayer.duration)) seekCurrent.textContent = formatTime(seekBar.value / 1000 * audioPlayer.duration);
+});
+seekBar.addEventListener('change', () => {
+    seeking = false;
+    if (isFinite(audioPlayer.duration)) audioPlayer.currentTime = seekBar.value / 1000 * audioPlayer.duration;
+});
+// A drag that ends where it began fires no 'change'; let go of the bar anyway.
+['pointerup', 'pointercancel', 'blur'].forEach(type => {
+    seekBar.addEventListener(type, () => setTimeout(() => { seeking = false; renderSeek(); }, 0));
+});
+volumeBar.addEventListener('input', () => {
+    audioPlayer.volume = Number(volumeBar.value);
+    if (versePlayer) versePlayer.volume = audioPlayer.volume;
+    prefs.volume = audioPlayer.volume;
     savePrefs();
-    clearAudioPos(); // ADDED: changing surah resets the saved audio position
-    updateAudioSource();
+});
+['play', 'pause', 'loadedmetadata', 'emptied'].forEach(type => audioPlayer.addEventListener(type, () => {
+    if (type === 'play') dockActive = true;
+    renderNowPlaying();
+    updateAudioResumeHint();
+}));
+['timeupdate', 'seeked'].forEach(type => audioPlayer.addEventListener(type, renderSeek));
+[['waiting', true], ['playing', false], ['pause', false], ['error', false]].forEach(([type, busy]) => {
+    audioPlayer.addEventListener(type, () => [playToggle, dockPlay].forEach(b => b.classList.toggle('is-loading', busy)));
+});
+
+// --- reading position + edition switches ---
+window.addEventListener('scroll', () => {
+    if (!currentReadingKind || progressTimer) return;
+    progressTimer = window.setTimeout(() => { progressTimer = null; updateReadingProgress(); }, 120);
+}, { passive: true });
+verseJumpButton.addEventListener('click', openVerseJump);
+verseJumpDialog.addEventListener('close', () => {
+    if (verseJumpDialog.returnValue === 'go') highlightVerse(typedVerse());
+});
+// A text field, because a number field rejects Arabic-Indic digits in most browsers
+function typedVerse() {
+    const text = toWesternDigits(verseJumpInput.value.trim());
+    const verse = /^\d+$/.test(text) ? Number(text) : 0;
+    return verse >= 1 && verse <= verseCountForCurrentSurah() ? verse : null;
+}
+function submitVerseJump() {
+    if (typedVerse()) { verseJumpDialog.close('go'); return; }
+    verseJumpInput.setCustomValidity(document.getElementById('verse-jump-label').textContent);
+    verseJumpInput.reportValidity();
+}
+verseJumpInput.addEventListener('input', () => verseJumpInput.setCustomValidity(''));
+verseJumpDialog.querySelector('[value="go"]').addEventListener('click', (event) => {
+    event.preventDefault();
+    submitVerseJump();
+});
+// Implicit submission (Enter) activates the first submit button, which is Cancel
+verseJumpInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    submitVerseJump();
+});
+[[endPrevButton, -1], [endNextButton, 1]].forEach(([button, delta]) => {
+    button.addEventListener('click', () => {
+        const target = readingNeighbour(delta);
+        if (target) applyViewState(target, 'push');
+    });
+});
+endJuzReadButton.addEventListener('click', () => juzReadToggle.click());
+document.querySelectorAll('[data-text-mode]').forEach(button => {
+    button.addEventListener('click', () => {
+        const mode = button.dataset.textMode;
+        prefs.textMode = mode;
+        savePrefs();
+        if (button.closest('#reading-edition-switch')) {
+            if (mode === modeOfEdition(selectedRewayahId)) return;
+            reopenInEdition(editionForMode(mode));
+            syncUrl(true);
+        } else {
+            showSurahSelectionUI();
+        }
+    });
+});
+[[listenSearchInput, listenList], [surahSearchInput, surahButtonsContainer]].forEach(([input, list]) => {
+    input.addEventListener('input', () => filterSurahRows(input, list));
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') submitSurahFilter(input, list);
+    });
 });
 
 langButtons.forEach(button => {
@@ -3269,23 +3889,23 @@ langButtons.forEach(button => {
 
 // Add listeners for sidebar navigation
 sidebarNavButtons.forEach(button => {
-    button.addEventListener('click', () => {
-        const sectionId = button.getAttribute('data-section');
-        // ADDED: opening the search section records it as a navigation
-        if (sectionId === 'search-section' && appViewState.view !== 'search') {
-            applyViewState({ view: 'search' }, 'push');
-            return;
-        }
-        switchSection(sectionId);
-        // switchSection no longer touches history, so record this navigation here.
-        // Pushing (not replacing) keeps the entry the user came from - so Back
-        // returns to the surah they were reading.
-        if (sectionId !== 'readable-section' && appViewState.view !== 'selection') {
-            appViewState = { view: 'selection' };
-            syncUrl(false); // push
-        }
-    });
+    button.addEventListener('click', () => switchToSection(button.getAttribute('data-section')));
 });
+
+// A section change made by the reader: always recorded, so Back returns to the
+// surah they were on.
+function switchToSection(sectionId) {
+    if (sectionId === 'search-section') {
+        if (appViewState.view !== 'search') applyViewState({ view: 'search' }, 'push');
+        else switchSection(sectionId);
+        return;
+    }
+    if (sectionId === 'readable-section') {
+        applyViewState({ view: 'selection' }, appViewState.view === 'selection' ? 'replace' : 'push');
+        return;
+    }
+    applyViewState({ view: 'listen' }, appViewState.view === 'listen' ? 'replace' : 'push');
+}
 
 // ADDED: full-text search section wiring
 const fullSearchInput = document.getElementById('full-search-input');
@@ -3498,10 +4118,6 @@ if (tocOverlay) {
 // --- END ADDITION ---
 
 // --- ADDED: search / share / font size / resume listeners ---
-if (surahSearchInput) {
-    surahSearchInput.addEventListener('input', filterSurahButtons);
-}
-
 if (shareButton) {
     shareButton.addEventListener('click', handleShareClick);
 }
@@ -3715,8 +4331,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (prefs.surah && quranData.surahs && quranData.surahs.some(s => String(s.order) === String(prefs.surah))) {
         surahSelect.value = String(prefs.surah);
     }
-    if (prefs.selectedRewayahId && prefs.selectedRewayahId !== ENGLISH_REWAYAH
-        && isKnownEdition(prefs.selectedRewayahId)) {
+    // A first visit starts ready to play instead of with two empty pickers.
+    // Nothing is downloaded until Play: the element is preload="none".
+    if (!reciterSelect.value) reciterSelect.value = reciters[0].id;
+    if (!surahSelect.value) surahSelect.value = '1';
+    if (isArabicEdition(prefs.selectedRewayahId)) {
         lastArabicEdition = prefs.selectedRewayahId; // survives a reload
     }
     if (prefs.selectedRewayahId && isKnownEdition(prefs.selectedRewayahId)) {
@@ -3726,9 +4345,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         speedSelect.value = String(prefs.speed);
         audioPlayer.playbackRate = parseFloat(speedSelect.value) || 1;
     }
+    if (prefs.volume >= 0 && prefs.volume <= 1) {
+        audioPlayer.volume = prefs.volume;
+        volumeBar.value = String(prefs.volume);
+    }
     audioPlayer.loop = !!prefs.loop;
     updateLoopButtonState();
     applyFontScale(prefs.fontScale);
+    populateListenList();
     updateAudioSource();
     setupMediaSession();
     renderBookmarks();
@@ -3740,6 +4364,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     loadAudioPos();
     if (audioPos && audioPos.reciterId === reciterSelect.value && String(audioPos.surahOrder) === String(surahSelect.value)) {
         resumeSeekPending = true; // seek once loadedmetadata fires
+        renderSeek();
     }
     updateAudioResumeHint();
 
@@ -3752,7 +4377,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else if (!isNaN(deepSurah) && deepSurah >= 1 && deepSurah <= 114) {
         initial = { view: 'surah', surah: deepSurah, rewayah: (deepRewayah && isKnownEdition(deepRewayah)) ? deepRewayah : null };
         if (!isNaN(deepVerse) && deepVerse >= 1 && deepVerse <= 286) {
-            pendingVerseScroll = deepVerse; // consume after the surah text loads
+            // A reload after reading on from a verse link goes back to where the
+            // reader was, not to the verse they first arrived at.
+            const nav = performance.getEntriesByType('navigation')[0];
+            const place = `surah-${deepSurah}-${initial.rewayah || selectionEdition()}`;
+            const resuming = nav && nav.type === 'reload' && prefs.scroll && prefs.scroll.key === place;
+            if (!resuming) initial.verse = deepVerse;
         }
     } else if (deepQuery) {
         if (deepRewayah && isKnownEdition(deepRewayah)) {
@@ -3773,7 +4403,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         // No reading state to restore: restore the last top-level section
         const restoredSection = (prefs.ui && prefs.ui.section === 'readable-section') ? 'readable-section' : 'audible-section';
         switchSection(restoredSection);
-        appViewState = { view: 'selection' };
+        appViewState = { view: restoredSection === 'audible-section' ? 'listen' : 'selection' };
         syncUrl(true);
     }
     // --- END ADDITION ---
@@ -3845,7 +4475,7 @@ function populateJuzButtons() {
         const button = document.createElement('button');
         button.classList.add('juz-button');
         button.dataset.juzNumber = i;
-        button.textContent = `الجزء ${i}`; // Arabic numbering
+        button.textContent = translations[currentLanguage].juzName.replace('{n}', localeNum(i));
         button.addEventListener('click', () => {
             // Load the Juz file directly from Written/Ajzaa/ folder
             applyViewState({ view: 'juz', juz: i }, 'push');
@@ -3854,6 +4484,12 @@ function populateJuzButtons() {
         juzGrid.appendChild(button);
     }
     renderKhatma(); // paint the read state onto the freshly built grid
+}
+
+function renderJuzTitle(juzNumber) {
+    const name = translations[currentLanguage].juzName.replace('{n}', localeNum(juzNumber));
+    renderReadingTitle(name, currentLanguage, []);
+    if (readingBarTitle) readingBarTitle.textContent = name;
 }
 
 // Function to display Juz text from the Ajzaa folder
@@ -3900,8 +4536,7 @@ async function displayJuzText(juzNumber) {
         if (requestSeq !== displayRequestSeq) return; // ADDED: stale load, ignore
 
         // Set title for Juz
-        surahTitleDisplayElement.textContent = `الجزء ${juzNumber}`;
-        surahTitleDisplayElement.classList.remove('hidden');
+        renderJuzTitle(juzNumber);
 
         // Apply font class for proper verse number styling (same as full Quran)
         surahTextDisplayContainer.className = 'surah-text-display-container';
@@ -3940,6 +4575,8 @@ async function displayJuzText(juzNumber) {
 
         currentReadingScrollKey = `juz-${juzNumber}`;
         restoreReadingScroll(currentReadingScrollKey);
+        renderReadingEnd();
+        updateReadingProgress();
 
     } catch (error) {
         if (requestSeq !== displayRequestSeq) return; // ADDED: stale load, ignore
@@ -3960,12 +4597,6 @@ async function displayJuzText(juzNumber) {
 // Modify the existing switchReadableSection function to handle the new readable toggle
 function switchReadableSection(sectionId) {
     const readableToggleButtons = document.querySelectorAll('.readable-nav-button');
-    const fullQuranContainer = document.getElementById('surah-buttons-container');
-    const dividedQuranContainer = document.getElementById('divided-quran-container');
-    const rewayahSelectorContainer = document.getElementById('rewayah-selector-container');
-
-    // The Full/Divided toggle belongs to the Arabic mushaf view; ignore clicks in English
-    if (currentLanguage === 'en') return;
 
     // Removing active class from all buttons
     readableToggleButtons.forEach(btn => {
@@ -3980,37 +4611,13 @@ function switchReadableSection(sectionId) {
         activeButton.setAttribute('aria-current', 'true'); // ADDED
     }
 
-    // Hide all containers first
-    if (fullQuranContainer) fullQuranContainer.classList.add('hidden');
-    if (dividedQuranContainer) dividedQuranContainer.classList.add('hidden');
-    if (rewayahSelectorContainer) rewayahSelectorContainer.classList.add('hidden');
-    if (surahSearchWrap) surahSearchWrap.classList.add('hidden'); // ADDED
-
-    // If a Surah/Juz text is currently displayed, return to the section's selection screen
-    if (surahTextDisplayContainer) surahTextDisplayContainer.classList.add('hidden');
-    if (surahNavigationHeader) surahNavigationHeader.classList.add('hidden');
     currentSurahOrder = null; // ADDED: reset tracker when leaving the reading view
     currentReadingKind = null; // ADDED
     currentReadingScrollKey = null;
     currentJuzNumber = null; // ADDED
     displayRequestSeq++; // ADDED: invalidate in-flight text loads
 
-    // Show the selected container
-    if (sectionId === 'full-quran') {
-        if (fullQuranContainer) fullQuranContainer.classList.remove('hidden');
-        if (rewayahSelectorContainer) rewayahSelectorContainer.classList.remove('hidden');
-        if (surahSearchWrap) surahSearchWrap.classList.remove('hidden'); // ADDED
-        populateReadableSurahButtons(); // Existing function to populate full Quran buttons
-        filterSurahButtons(); // ADDED
-        populateRewayahButtons(); // Show Rewayah buttons for full Quran
-    } else if (sectionId === 'divided-quran') {
-        if (dividedQuranContainer) dividedQuranContainer.classList.remove('hidden');
-        // Don't show Rewayah selector for Juz section
-        populateJuzButtons(); // New function to populate Juz buttons
-    }
-    updateResumeButton(); // ADDED
-    prefs.ui.view = 'selection'; // ADDED: session restore knows we left the reading view
-    savePrefs(); // ADDED
+    showSurahSelectionUI();
 }
 
 // Add event listeners for the new readable toggle buttons
@@ -4132,7 +4739,12 @@ window.addEventListener('storage', (event) => {
 
             if (reciterChanged) reciterSelect.value = incoming.reciter;
             if (surahChanged) surahSelect.value = String(incoming.surah);
-            if (isKnownEdition(incoming.selectedRewayahId)) selectedRewayahId = incoming.selectedRewayahId;
+            // Never while a surah is open here: selectedRewayahId describes the text
+            // on screen, and changing it under a "Both" view made the highlighter
+            // treat its verse blocks as one Arabic string.
+            if (currentReadingKind !== 'surah' && isKnownEdition(incoming.selectedRewayahId)) {
+                selectedRewayahId = incoming.selectedRewayahId;
+            }
             if (speedSelect && !isNaN(parseFloat(incoming.speed))) {
                 speedSelect.value = String(incoming.speed);
                 audioPlayer.playbackRate = parseFloat(incoming.speed) || 1;
@@ -4140,7 +4752,11 @@ window.addEventListener('storage', (event) => {
             audioPlayer.loop = !!incoming.loop;
             updateLoopButtonState();
             applyFontScale(incoming.fontScale || 1);
-            if (reciterChanged || surahChanged) updateAudioSource();
+            if (reciterChanged || surahChanged) {
+                resumeSeekPending = false; // the saved position was for the old selection
+                audioPos = null;
+                updateAudioSource();
+            }
         }
         if (incoming.language) prefs.language = incoming.language;
     } catch (e) {

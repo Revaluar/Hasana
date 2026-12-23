@@ -10,10 +10,13 @@ A simple, fast, responsive, and modest single-page web application for listening
 *   **Playback Speed:** Adjust playback speed (0.75x, 1x, 1.25x, 1.5x).
 *   **Lock-screen Controls:** Media Session metadata (surah, reciter, artwork) and transport controls on the phone lock screen / notification shade, including next and previous surah and a live scrub position.
 *   **Sleep Timer:** Stop playback after 10, 20, 30 or 60 minutes, or at the end of the current surah. Not persisted across reloads.
-*   **Verse-by-verse Recitation:** Play a surah one ayah at a time (per-ayah audio from everyayah.com) with the verse highlighted as it is recited, a per-verse repeat count, and a one-button A-B loop for memorisation. Offered for the editions that share the Hafs verse numbering those files follow (Hafs, Shouba and the English translation).
+*   **Verse-by-verse Recitation:** Play a surah one ayah at a time (per-ayah audio from everyayah.com) with the verse highlighted as it is recited, a per-verse repeat count, and a one-button A-B loop for memorisation. Offered for the editions that share the Hafs verse numbering those files follow (Hafs, Shouba, the English translation, and the Arabic and English view).
 *   **Loop Toggle:** Repeat the current Surah.
 *   **Download Surah Audio:** Download the currently selected Surah as an MP3.
 *   **Readable Holy Quran:** View the text of the selected Surah in 8 different Rewayat (Arabic) or in English. The English translation is ClearQuran (Allah Edition) by Talal Itani, shipped as text, so it gets the same reading view as the Arabic: font size, verse deep links, bookmarks, copy and offline caching. The older English PDF (Hilali & Khan, on R2) is still reachable from the English selection screen.
+*   **Arabic and English Together:** The Arabic / Both / English switch shows either text alone or each Hafs verse with its translation under it, and keeps your place when you change it.
+*   **Persistent Player:** Once a recitation is started, its controls stay at the bottom of the screen while you read or search. "Read along" opens the text being recited.
+*   **Go to Verse:** A bar that stays in view while reading shows the current verse and progress, holds the text switch, and jumps to any verse. Search also accepts references such as `2:255` or `baqarah 255`.
 *   **Juz (Ajzaa) Reading:** Access the Quran divided into 30 Juz (parts) for convenient reading and study, with each Juz displayed as a continuous text.
 *   **PDF Viewer:** Includes a built-in PDF viewer (using PDF.js) for the English translation, featuring page navigation, zooming, and a table of contents.
 *   **Language Toggle:** Switch the interface between English and Arabic.
@@ -60,7 +63,7 @@ A simple, fast, responsive, and modest single-page web application for listening
 *   `icons/`: Favicon-derived PWA/social assets (192/512/maskable app icons, apple-touch-icon, 1200x630 og-image), all the "Mihrab Arch" mark on the forest-green brand color.
 *   `Media/`: Optional local audio files, organized by reciter (`Media/[ReciterName]/[SurahNumber].mp3`). Not in the repository; audio currently streams from the mp3quran.net CDN.
 *   `Written/`: Contains text files for Arabic Rewayat (`Written/[RewayahName]/[SurahNumber].txt`), the English translation (`Written/English/[SurahNumber].txt`, one verse per line, plus its own `LICENSE.md`), Juz files (`Written/Ajzaa/[JuzNumber].txt`), and the search indexes (`Written/search-index.json` and `Written/search-index-en.json`). Large PDFs are served from object storage rather than from this repository, because they exceed the Pages 25MB file limit.
-*   `fonts/`: Scheherazade New (SIL OFL) as WOFF2, used for all rewayat, plus its licence.
+*   `fonts/`: Scheherazade New, used for all rewayat, and the interface fonts (Changa, Schibsted Grotesk, Newsreader), all SIL OFL as WOFF2 with their licences.
 *   `404.html`: Real 404 page, so unknown paths do not fall back to `index.html`.
 *   `sw.js`: Service worker (offline caching).
 *   `_headers`, `_redirects`: Cloudflare Pages cache headers and redirects.
@@ -101,6 +104,6 @@ The **code** is MIT licensed - see [LICENSE](LICENSE).
 
 The **content is not all MIT**, and that distinction matters if you fork this.
 The English translation is under CC BY-ND 4.0 with a required credit that must
-stay rendered, the mushaf font is under the SIL OFL. Material that is not ours to
+stay rendered, the fonts are under the SIL OFL. Material that is not ours to
 relicense is not redistributed here. [NOTICE](NOTICE) lists every path and its terms;
 read it before redistributing or deploying.

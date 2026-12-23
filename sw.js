@@ -1,7 +1,7 @@
 // Hasana service worker: offline app shell
 // Bumped by Scripts/rehash_assets.py, which also renames the content-hashed
 // css/js below. The three must always move together.
-const VERSION = 'hasana-v26';
+const VERSION = 'hasana-v27';
 const CORE_CACHE = VERSION + '-core';
 // Fonts and Written/ text are immutable content - the font files and the verse .txt
 // files do not change when the app's CSS/JS does. Keeping their cache names
@@ -16,8 +16,8 @@ const CORE_ASSETS = [
     '/',
     '/index.html',
     '/manifest.json',
-    '/style.7a976259df.css',
-    '/script.bd7960cde7.js'
+    '/style.4aa44a00db.css',
+    '/script.d63a27b25d.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -35,7 +35,13 @@ self.addEventListener('install', (event) => {
 // blobs forever. Keep this list in step with the @font-face rules in style.css;
 // anything under /fonts/ not listed here is pruned (and simply re-fetched if it
 // turns out to still be needed).
-const CURRENT_FONTS = ['/fonts/ScheherazadeNew-Regular.woff2'];
+const CURRENT_FONTS = [
+    '/fonts/ScheherazadeNew-Regular.woff2',
+    '/fonts/Changa-arabic.woff2',
+    '/fonts/Changa-latin.woff2',
+    '/fonts/SchibstedGrotesk-latin.woff2',
+    '/fonts/Newsreader-Medium-ascii.woff2'
+];
 
 self.addEventListener('activate', (event) => {
     event.waitUntil(

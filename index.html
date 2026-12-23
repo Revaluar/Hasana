@@ -67,9 +67,6 @@
     </script>
 
     <!-- Connection hints -->
-    <link rel="preconnect" href="https://cdnjs.cloudflare.com">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="dns-prefetch" href="https://server6.mp3quran.net">
     <link rel="dns-prefetch" href="https://server7.mp3quran.net">
     <link rel="dns-prefetch" href="https://server8.mp3quran.net">
@@ -89,8 +86,7 @@
         })();
     </script>
 
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Changa:wght@200..800&family=Newsreader:opsz,wght@6..72,400..600&family=Schibsted+Grotesk:wght@400..600&display=swap">
-    <link rel="stylesheet" href="style.7a976259df.css">
+    <link rel="stylesheet" href="style.4aa44a00db.css">
 </head>
 <body>
     <a class="skip-link" href="#main-content"><span data-lang-key="skipLink">Skip to content</span></a>
@@ -104,7 +100,10 @@
                             <path d="M9 20v-6a3 3 0 0 1 6 0v6"/>
                         </svg>
                     </span>
-                    <h1 data-lang-key="title">Quran Player and Reader</h1>
+                    <div class="brand-text">
+                        <span class="brand-name" data-lang-key="brandName">Hasana</span>
+                        <h1 data-lang-key="title">Quran Player and Reader</h1>
+                    </div>
                 </div>
                 <div class="header-actions">
                     <button id="theme-toggle" class="theme-toggle" type="button" data-lang-aria-label="themeToggle" aria-label="Toggle color theme" title="Toggle light / dark mode">
@@ -131,14 +130,14 @@
                             <path d="M15.5 9a4.2 4.2 0 0 1 0 6"/>
                             <path d="M18.5 6.8a7.6 7.6 0 0 1 0 10.4"/>
                         </svg>
-                        <span data-lang-key="audible">Audible</span>
+                        <span data-lang-key="audible">Listen</span>
                     </button>
                     <button class="nav-button" data-section="readable-section">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M12 6.2C10.4 4.6 8 3.9 5.6 3.9c-1.4 0-2.3.3-3.1.8v13.6c.8-.5 1.7-.8 3.1-.8 2.4 0 4.8.7 6.4 2.3 1.6-1.6 4-2.3 6.4-2.3 1.4 0 2.3.3 3.1.8V4.7c-.8-.5-1.7-.8-3.1-.8-2.4 0-4.8.7-6.4 2.3z"/>
                             <path d="M12 6.2v13.6"/>
                         </svg>
-                        <span data-lang-key="readable">Readable</span>
+                        <span data-lang-key="readable">Read</span>
                     </button>
                     <button class="nav-button" data-section="search-section">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -150,37 +149,34 @@
                 </div>
 
                 <section id="audible-section" class="content-section">
-                    <div class="selectors">
-                        <div class="selector-container reciter-selector">
-                            <label for="reciter-select" data-lang-key="selectReciter">Select Reciter:</label>
-                            <select id="reciter-select">
-                                <!-- Options will be populated by script.js -->
-                            </select>
-                        </div>
-                        <div class="selector-container surah-selector">
-                            <label for="surah-select" data-lang-key="selectSurah">Select Surah:</label>
-                            <select id="surah-select">
-                                <!-- Options will be populated by script.js -->
-                            </select>
-                        </div>
+                    <div class="selector-container reciter-selector">
+                        <label for="reciter-select" data-lang-key="selectReciter">Reciter</label>
+                        <select id="reciter-select">
+                            <!-- Options will be populated by script.js -->
+                        </select>
                     </div>
+                    <!-- Holds the current audio surah for script.js. The visible picker is
+                         #listen-list below; this never needs to be operated directly. -->
+                    <select id="surah-select" hidden aria-hidden="true" tabindex="-1"></select>
                     <div class="audio-player-container">
-                        <div class="skip-buttons skip-backward-group">
-                            <button id="skip-backward" data-lang-aria-label="skipBackward" class="skip-button" aria-label="Skip Backward 10 seconds" title="Back 10 seconds">
-                                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                                    <path d="M10.6 5 4.4 11.9 10.6 18.8zM17.9 5l-6.2 6.9 6.2 6.9z"/>
-                                </svg>
-                            </button>
+                        <div class="now-playing">
+                            <p id="now-surah" class="now-surah"></p>
+                            <p id="now-reciter" class="now-reciter"></p>
                         </div>
-                        <audio id="audio-player" controls preload="none" data-lang-aria-label="audioPlayerLabel" aria-label="Audio player">
-                            Your browser does not support the audio element.
-                        </audio>
-                        <div class="skip-buttons skip-forward-group">
-                            <button id="skip-forward" data-lang-aria-label="skipForward" class="skip-button" aria-label="Skip Forward 10 seconds" title="Forward 10 seconds">
-                                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                                    <path d="M13.4 5l6.2 6.9-6.2 6.9zM6.1 5l6.2 6.9-6.2 6.9z"/>
-                                </svg>
-                            </button>
+                        <audio id="audio-player" preload="none"></audio>
+                        <!-- Transport stays left-to-right in both languages, like the
+                             native control it replaces: time runs one way. -->
+                        <div class="seek-row" dir="ltr">
+                            <span id="seek-current" class="seek-time">0:00</span>
+                            <input type="range" id="seek-bar" min="0" max="1000" value="0" step="1" disabled data-lang-aria-label="seekLabel" aria-label="Position in the surah">
+                            <span id="seek-total" class="seek-time">-:--</span>
+                        </div>
+                        <div class="transport" dir="ltr">
+                            <button id="audio-prev" class="skip-button" type="button" data-lang-aria-label="audioPrev" aria-label="Previous surah"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2.4v14H6zM19 5v14L9.4 12z"/></svg></button>
+                            <button id="skip-backward" class="skip-button" type="button" data-lang-aria-label="skipBackward" aria-label="Skip backward 10 seconds"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10.6 5 4.4 11.9 10.6 18.8zM17.9 5l-6.2 6.9 6.2 6.9z"/></svg></button>
+                            <button id="play-toggle" class="play-toggle" type="button" aria-label="Play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="icon-play"><path d="M8 5.2v13.6L19 12z"/></svg><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="icon-pause"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>
+                            <button id="skip-forward" class="skip-button" type="button" data-lang-aria-label="skipForward" aria-label="Skip forward 10 seconds"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.4 5l6.2 6.9-6.2 6.9zM6.1 5l6.2 6.9-6.2 6.9z"/></svg></button>
+                            <button id="audio-next" class="skip-button" type="button" data-lang-aria-label="audioNext" aria-label="Next surah"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.6 5H18v14h-2.4zM5 5v14l9.6-7z"/></svg></button>
                         </div>
                         <div class="audio-toolbar">
                             <label class="speed-control">
@@ -212,6 +208,11 @@
                                     <option value="surah" data-lang-key="sleepSurahEnd">End of surah</option>
                                 </select>
                             </label>
+                            <label class="volume-control">
+                                <span class="toolbar-label" data-lang-key="volumeLabel">Volume</span>
+                                <input type="range" id="volume-bar" min="0" max="1" step="0.05" value="1">
+                            </label>
+                            <button id="read-along" class="loop-toggle" type="button" data-lang-key="readAlong">Read along</button>
                             <span id="sleep-status" class="sleep-status" role="status"></span>
                             <a id="download-audio" class="download-audio hidden" download data-lang-aria-label="downloadAudioLabel" aria-label="Download current surah audio">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -228,6 +229,13 @@
                         </div>
                     </div>
 
+                    <div class="surah-search">
+                        <input type="search" id="listen-search" autocomplete="off" data-lang-aria-label="searchSurahLabel" aria-label="Search surahs">
+                    </div>
+                    <div id="listen-list" class="surah-grid">
+                        <!-- Surah rows populated by JS -->
+                    </div>
+
                     <details class="shortcuts-disclosure">
                         <summary data-lang-key="shortcutsTitle">Keyboard shortcuts</summary>
                         <ul class="shortcuts-list">
@@ -241,14 +249,20 @@
 
                 <section id="readable-section" class="content-section hidden">
                     <div class="readable-toggle">
-                        <button class="readable-nav-button active" data-readable-section="full-quran" data-lang-key="fullQuran" lang="ar">كامل</button>
-                        <button class="readable-nav-button" data-readable-section="divided-quran" data-lang-key="dividedQuran" lang="ar">مجزء</button>
+                        <button class="readable-nav-button active" data-readable-section="full-quran" data-lang-key="fullQuran">Surahs</button>
+                        <button class="readable-nav-button" data-readable-section="divided-quran" data-lang-key="dividedQuran">Juz</button>
                     </div>
 
                     <button id="resume-reading-button" class="resume-reading-button hidden" type="button" data-lang-key="resumeReading">Resume reading</button>
                     <div id="bookmarks-panel" class="bookmarks-panel hidden">
                         <button id="bookmarks-toggle" class="bookmarks-toggle" type="button" aria-expanded="false" aria-controls="bookmarks-list" data-lang-key="bookmarks">Bookmarks</button>
                         <ul id="bookmarks-list" class="bookmarks-list hidden"></ul>
+                    </div>
+
+                    <div id="selection-edition-switch" class="edition-switch hidden" role="group" data-lang-aria-label="editionSwitchLabel" aria-label="Text to show">
+                        <button type="button" data-text-mode="arabic" data-lang-key="modeArabic">Arabic</button>
+                        <button type="button" data-text-mode="both" data-lang-key="modeBoth">Both</button>
+                        <button type="button" data-text-mode="english" data-lang-key="modeEnglish">English</button>
                     </div>
 
                     <div id="rewayah-selector-container" class="selector-container rewayah-selector hidden">
@@ -344,7 +358,18 @@
                         </div>
                     </div>
 
-                    <div id="surah-text-display-container" class="hidden">
+                    <div id="surah-text-display-container" class="surah-text-display-container hidden">
+                        <div id="reading-bar" class="reading-bar">
+                            <button id="back-to-surah-select" type="button" data-lang-key="backButton">Back</button>
+                        <div id="reading-edition-switch" class="edition-switch" role="group" data-lang-aria-label="editionSwitchLabel" aria-label="Text to show">
+                            <button type="button" data-text-mode="arabic" data-lang-key="modeArabic">Arabic</button>
+                            <button type="button" data-text-mode="both" data-lang-key="modeBoth">Both</button>
+                            <button type="button" data-text-mode="english" data-lang-key="modeEnglish">English</button>
+                        </div>
+                            <span id="reading-bar-title" class="reading-bar-title"></span>
+                            <button id="verse-jump-button" class="verse-jump-button hidden" type="button" aria-haspopup="dialog"></button>
+                            <span class="reading-progress" aria-hidden="true"><span id="reading-progress-fill"></span></span>
+                        </div>
                         <div class="surah-navigation-header hidden">
                             <button id="prev-surah" class="surah-nav-button prev hidden" aria-label="Previous Surah">
                                 <span class="arrow" aria-hidden="true">
@@ -352,7 +377,6 @@
                                 </span>
                                 <span class="surah-name"></span>
                             </button>
-                            <button id="back-to-surah-select" data-lang-key="backButton">Back</button>
                             <button id="next-surah" class="surah-nav-button next hidden" aria-label="Next Surah">
                                 <span class="surah-name"></span>
                                 <span class="arrow" aria-hidden="true">
@@ -413,6 +437,21 @@
                             <span></span><span></span><span></span><span></span>
                         </div>
                         <div id="surah-text-display" dir="rtl" lang="ar"></div>
+                        <div id="reading-end" class="reading-end hidden">
+                            <button id="end-prev" class="end-button" type="button"></button>
+                            <button id="end-juz-read" class="end-button hidden" type="button"></button>
+                            <button id="end-next" class="end-button primary" type="button"></button>
+                        </div>
+                        <dialog id="verse-jump" class="verse-jump" aria-labelledby="verse-jump-label">
+                            <form method="dialog">
+                                <label id="verse-jump-label" for="verse-jump-input" data-lang-key="verseJump">Go to verse</label>
+                                <input type="text" id="verse-jump-input" inputmode="numeric" autocomplete="off">
+                                <div class="verse-jump-actions">
+                                    <button type="submit" value="cancel" formnovalidate data-lang-key="cancel">Cancel</button>
+                                    <button type="submit" value="go" class="primary" data-lang-key="verseJumpGo">Go</button>
+                                </div>
+                            </form>
+                        </dialog>
                         <div id="verse-actions" class="verse-actions hidden" role="group" data-lang-aria-label="verseActionsLabel" aria-label="Verse actions">
                             <span id="verse-actions-ref" class="verse-actions-ref"></span>
                             <button id="verse-play" class="hidden" type="button" data-lang-key="versePlayFromHere">Play</button>
@@ -430,20 +469,29 @@
                         </div>
                         <p id="search-status" class="search-status" role="status"></p>
                         <ul id="search-results" class="search-results"></ul>
+                        <button id="search-more" class="end-button hidden" type="button" data-lang-key="searchMore">Show more</button>
                     </div>
                 </section>
             </main>
 
-            <!-- Optional Footer -->
-            <!--
-            <footer>
-                <p>&copy; 2025 Hasana.io</p>
-            </footer>
-            -->
+            <!-- Keeps the recitation controllable outside the Listen section -->
+            <div id="player-dock" class="player-dock hidden" role="region" data-lang-aria-label="audioPlayerLabel" aria-label="Audio player">
+                <span class="reading-progress" aria-hidden="true"><span id="dock-progress-fill"></span></span>
+                <button id="dock-open" class="dock-open" type="button">
+                    <span id="dock-surah" class="dock-surah"></span>
+                    <span id="dock-reciter" class="dock-reciter"></span>
+                </button>
+                <div class="dock-controls" dir="ltr">
+                    <button id="dock-prev" class="dock-button" type="button" data-lang-aria-label="audioPrev" aria-label="Previous surah"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2.4v14H6zM19 5v14L9.4 12z"/></svg></button>
+                    <button id="dock-play" class="dock-button dock-play" type="button" aria-label="Play"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="icon-play"><path d="M8 5.2v13.6L19 12z"/></svg><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="icon-pause"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>
+                    <button id="dock-next" class="dock-button" type="button" data-lang-aria-label="audioNext" aria-label="Next surah"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.6 5H18v14h-2.4zM5 5v14l9.6-7z"/></svg></button>
+                    <button id="dock-close" class="dock-button" type="button" data-lang-aria-label="dockClose" aria-label="Stop and close the player">&#215;</button>
+                </div>
+            </div>
         </div>
     </div>
 
     <!-- Make script type=module for PDF.js import -->
-    <script src="script.bd7960cde7.js" type="module"></script>
+    <script src="script.d63a27b25d.js" type="module"></script>
 </body>
 </html>
