@@ -16,6 +16,10 @@ Audio is not in this repository. Recitations stream from mp3quran.net
 (whole surah) and everyayah.com (per ayah); both are third-party services with
 their own terms, and nothing is cached or rehosted here.
 
+The app serves its own fonts, but the static pages under `surah/` still load
+their interface fonts from Google Fonts, so a visitor's browser contacts Google
+when one of those pages opens.
+
 The required attribution for the English translation is rendered in the app
 itself - under every English surah, on the English selection screen, on each
 static surah page, and appended when a reader copies a verse. **If you fork this
