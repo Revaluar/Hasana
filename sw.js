@@ -1,7 +1,7 @@
 // Hasana service worker: offline app shell
 // Bumped by Scripts/rehash_assets.py, which also renames the content-hashed
 // css/js below. The three must always move together.
-const VERSION = 'hasana-v27';
+const VERSION = 'hasana-v28';
 const CORE_CACHE = VERSION + '-core';
 // Fonts and Written/ text are immutable content - the font files and the verse .txt
 // files do not change when the app's CSS/JS does. Keeping their cache names
@@ -62,8 +62,10 @@ self.addEventListener('activate', (event) => {
 function networkFirst(request) {
     return fetch(request)
         .then((response) => {
-            const copy = response.clone();
-            caches.open(CORE_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+            if (response && response.ok) {
+                const copy = response.clone();
+                caches.open(CORE_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+            }
             return response;
         })
         .catch(() => caches.match(request).then((cached) => cached || caches.match('/')));

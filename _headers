@@ -23,5 +23,13 @@
 # the URL never changes, so the content behind it has to revalidate.
 /surah/*
   Cache-Control: no-cache, must-revalidate
+# Report-only until the browser console shows no violations on the live site; then rename
+# the header to Content-Security-Policy. The sha256 is the inline theme script in index.html, 404.html
+# and every surah page: re-hash it if that script changes. X-Frame-Options enforces the anti-framing
+# that frame-ancestors only reports until then.
 /*
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'sha256-IoIiQhxuHUm0fqvaBZ8HHhq7dN1HXWY9n0jCtwTpjbM=' https://cdnjs.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' https://*.mp3quran.net https://everyayah.com; connect-src 'self' https://pdfs.hasana.ca https://cdnjs.cloudflare.com https://cloudflareinsights.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
