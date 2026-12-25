@@ -86,7 +86,7 @@
         })();
     </script>
 
-    <link rel="stylesheet" href="style.4aa44a00db.css">
+    <link rel="stylesheet" href="style.883721f313.css">
 </head>
 <body>
     <a class="skip-link" href="#main-content"><span data-lang-key="skipLink">Skip to content</span></a>
@@ -254,10 +254,35 @@
                     </div>
 
                     <button id="resume-reading-button" class="resume-reading-button hidden" type="button" data-lang-key="resumeReading">Resume reading</button>
-                    <div id="bookmarks-panel" class="bookmarks-panel hidden">
-                        <button id="bookmarks-toggle" class="bookmarks-toggle" type="button" aria-expanded="false" aria-controls="bookmarks-list" data-lang-key="bookmarks">Bookmarks</button>
+                    <div id="library" class="library hidden">
+                        <div class="library-row">
+                            <span id="bookmarks-panel" class="hidden"><button class="bookmarks-toggle" type="button" aria-expanded="false" aria-controls="bookmarks-list" data-lang-key="bookmarks">Bookmarks</button></span>
+                            <span id="revision-panel" class="hidden"><button class="bookmarks-toggle" type="button" aria-expanded="false" aria-controls="revision-list" data-lang-key="revision">Revision</button></span>
+                            <button id="backup-toggle" class="bookmarks-toggle" type="button" aria-expanded="false" aria-controls="backup-panel" data-lang-key="backup">Backup</button>
+                        </div>
                         <ul id="bookmarks-list" class="bookmarks-list hidden"></ul>
+                        <ul id="revision-list" class="bookmarks-list hidden"></ul>
+                        <div id="backup-panel" class="backup-panel hidden">
+                            <p data-lang-key="backupHint">Your bookmarks, khatma, revision and settings are saved only on this device. Keep a copy as a file, or bring one back.</p>
+                            <div class="khatma-actions">
+                                <button id="backup-save" class="end-button" type="button" data-lang-key="backupSave">Save a backup</button>
+                                <button id="backup-restore" class="end-button" type="button" data-lang-key="backupRestore">Restore</button>
+                            </div>
+                            <input type="file" id="backup-file" accept=".json,application/json" hidden>
+                            <p id="backup-status" role="status"></p>
+                        </div>
                     </div>
+                    <dialog id="restore-dialog" class="verse-jump" aria-labelledby="restore-title">
+                        <form method="dialog">
+                            <strong id="restore-title" data-lang-key="restoreTitle">Restore this backup?</strong>
+                            <ul id="restore-details" class="restore-details"></ul>
+                            <span data-lang-key="restoreHint">It replaces what is saved on this device now.</span>
+                            <div class="verse-jump-actions">
+                                <button type="submit" value="cancel" data-lang-key="cancel">Cancel</button>
+                                <button type="submit" value="restore" class="primary" data-lang-key="restoreGo">Replace</button>
+                            </div>
+                        </form>
+                    </dialog>
 
                     <div id="selection-edition-switch" class="edition-switch hidden" role="group" data-lang-aria-label="editionSwitchLabel" aria-label="Text to show">
                         <button type="button" data-text-mode="arabic" data-lang-key="modeArabic">Arabic</button>
@@ -348,7 +373,9 @@
                     <div id="divided-quran-container" class="divided-quran-container hidden">
                         <div id="khatma-panel" class="khatma-panel">
                             <p id="khatma-progress" class="khatma-progress" role="status"></p>
+                            <p id="khatma-plan" class="khatma-progress hidden" role="status"></p>
                             <div class="khatma-actions">
+                                <label class="khatma-by"><span data-lang-key="khatmaBy">Finish by</span> <input type="date" id="khatma-date"></label>
                                 <button id="khatma-continue" class="khatma-continue hidden" type="button" data-lang-key="khatmaContinue">Continue</button>
                                 <button id="khatma-reset" class="khatma-reset hidden" type="button" data-lang-key="khatmaReset">Reset progress</button>
                             </div>
@@ -403,6 +430,8 @@
                                 </div>
                                 <button id="juz-read-toggle" class="juz-read-toggle hidden" type="button" data-lang-key="markJuzRead">Mark as read</button>
                                 <button id="verse-audio-toggle" class="verse-audio-toggle hidden" type="button" aria-pressed="false" data-lang-key="verseByVerse">Verse by verse</button>
+                                <button id="memorise-toggle" class="verse-audio-toggle hidden" type="button" aria-pressed="false" data-lang-key="memorise">Memorise</button>
+                                <button id="awake-toggle" class="verse-audio-toggle hidden" type="button" aria-pressed="false" data-lang-key="keepAwake">Keep screen on</button>
                             </div>
                         </div>
 
@@ -426,6 +455,14 @@
                             <button id="verse-audio-stop" type="button" data-lang-key="verseStop">Stop</button>
                         </div>
 
+                        <div id="recall-bar" class="verse-audio-bar recall-bar hidden" role="group" data-lang-aria-label="recallBarLabel" aria-label="Memorisation">
+                            <button id="recall-next" class="active" type="button" data-lang-key="recallNext">Show next verse</button>
+                            <button id="recall-remembered" class="active hidden" type="button" data-lang-key="recallRemembered">Remembered</button>
+                            <button id="recall-again" class="hidden" type="button" data-lang-key="recallAgain">Review again</button>
+                            <span id="recall-note" class="verse-audio-position" role="status"></span>
+                            <button id="recall-all" type="button">Show all</button>
+                            <button id="recall-stop" type="button" data-lang-key="verseStop">Stop</button>
+                        </div>
                         <div id="surah-display-title" class="surah-display-title hidden"></div>
                         <div id="basmala-display" class="basmala-display hidden"></div>
                         <!-- Placeholder shown while the verse text and its mushaf OTF load.
@@ -492,6 +529,6 @@
     </div>
 
     <!-- Make script type=module for PDF.js import -->
-    <script src="script.d63a27b25d.js" type="module"></script>
+    <script src="script.dee4adbb7e.js" type="module"></script>
 </body>
 </html>

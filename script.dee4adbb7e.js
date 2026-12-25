@@ -69,8 +69,23 @@ const verseActionsRef = document.getElementById('verse-actions-ref');
 const verseBookmarkButton = document.getElementById('verse-bookmark');
 const verseCopyButton = document.getElementById('verse-copy');
 const versePlayButton = document.getElementById('verse-play');
+const libraryPanel = document.getElementById('library');
+const revisionPanel = document.getElementById('revision-panel');
+const revisionList = document.getElementById('revision-list');
+const memoriseToggle = document.getElementById('memorise-toggle');
+const recallBar = document.getElementById('recall-bar');
+const recallNextButton = document.getElementById('recall-next');
+const recallAllButton = document.getElementById('recall-all');
+const recallRememberedButton = document.getElementById('recall-remembered');
+const recallAgainButton = document.getElementById('recall-again');
+const recallNote = document.getElementById('recall-note');
+const awakeToggle = document.getElementById('awake-toggle');
+const khatmaDateInput = document.getElementById('khatma-date');
+const khatmaPlan = document.getElementById('khatma-plan');
+const backupStatus = document.getElementById('backup-status');
+const backupFileInput = document.getElementById('backup-file');
+const restoreDialog = document.getElementById('restore-dialog');
 const bookmarksPanel = document.getElementById('bookmarks-panel');
-const bookmarksToggle = document.getElementById('bookmarks-toggle');
 const bookmarksList = document.getElementById('bookmarks-list');
 const khatmaProgress = document.getElementById('khatma-progress');
 const khatmaContinueButton = document.getElementById('khatma-continue');
@@ -177,15 +192,46 @@ const prefs = {
     readingState: null,
     bookmarks: [],
     juzRead: [],
+    khatmaBy: null,   // 'YYYY-MM-DD', the reader's own date to finish by
+    revision: [],     // [{ surah, rewayah, step, last, due }]
+    keepAwake: false,
     ui: { section: 'audible-section', view: 'selection' },
     pdf: { page: 1 },
     scroll: null
 };
 
+// A tab still running a release from before these fields existed rewrites the
+// whole prefs blob on every scroll, without the revision list and with its own
+// old bookmarks and khatma. So they are also kept under a key that release never
+// touches, and taken back from there when a blob arrives without them.
+// shortcut: "no revision key" is what marks such a blob. An old release loaded
+// from its offline cache after this one has saved would carry the key along and
+// go unnoticed. Remove all this once tabs from before it are gone.
+const KEPT_KEY = 'hasana-kept';
+const KEPT_FIELDS = ['bookmarks', 'juzRead', 'khatmaBy', 'revision', 'keepAwake'];
+
+function writeStored(blob) {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(blob));
+    localStorage.setItem(KEPT_KEY, JSON.stringify({ at: Date.now(), ...Object.fromEntries(KEPT_FIELDS.map(key => [key, blob[key]])) }));
+}
+
+// The blob with our fields put back, or null when there is nothing to mend.
+// Bookmarks are dated, so one added in the old tab since our last save is kept.
+// Its other changes to these fields look the same as old data, and are not.
+function mendOldBlob(blob) {
+    if (Object.hasOwn(blob, 'revision')) return null;
+    const kept = JSON.parse(localStorage.getItem(KEPT_KEY));
+    if (!kept || !Array.isArray(kept.bookmarks)) return null;
+    const { at, ...fields } = kept;
+    const added = (Array.isArray(blob.bookmarks) ? blob.bookmarks : []).filter(b => b && b.ts > at
+        && !kept.bookmarks.some(k => k.surah === b.surah && k.verse === b.verse && k.rewayah === b.rewayah));
+    return { ...blob, ...fields, bookmarks: [...kept.bookmarks, ...added] };
+}
+
 function loadPrefs() {
     try {
-        const raw = localStorage.getItem(PREFS_KEY);
-        if (raw) Object.assign(prefs, JSON.parse(raw));
+        const blob = JSON.parse(localStorage.getItem(PREFS_KEY));
+        if (blob) Object.assign(prefs, mendOldBlob(blob) || blob);
     } catch (e) {
         // storage unavailable or corrupt payload
     }
@@ -194,6 +240,101 @@ function loadPrefs() {
     if (!prefs.pdf || typeof prefs.pdf !== 'object') prefs.pdf = { page: 1 };
     if (!Array.isArray(prefs.bookmarks)) prefs.bookmarks = [];
     if (!Array.isArray(prefs.juzRead)) prefs.juzRead = [];
+    if (!isDay(prefs.khatmaBy)) prefs.khatmaBy = null;
+    prefs.revision = cleanRevision(prefs.revision);
+}
+
+// --- calendar days --------------------------------------------------------
+// Days are kept as local 'YYYY-MM-DD' strings. new Date('2026-12-30') is UTC
+// midnight, which is still the 29th in Canada, so dates are built from parts.
+function dayString(date) {
+    return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+function dayParts(day) {
+    const [y, m, d] = day.split('-').map(Number);
+    return new Date(y, m - 1, d);
+}
+
+function isDay(value) {
+    return typeof value === 'string' && /^20\d\d-\d\d-\d\d$/.test(value) && dayString(dayParts(value)) === value;
+}
+
+function dayAfter(day, count) {
+    const date = dayParts(day);
+    date.setDate(date.getDate() + count);
+    return dayString(date);
+}
+
+function today() {
+    return dayString(new Date());
+}
+
+// Rounded because a daylight-saving change makes one day 23 or 25 hours long
+function daysBetween(from, to) {
+    return Math.round((dayParts(to) - dayParts(from)) / 86400000);
+}
+
+// --- validation of anything that did not come from this tab ---------------
+// A backup file and another tab's prefs both go through cleanPrefs: only known
+// keys, only values the app could have written itself.
+const REVISION_DAYS = [1, 3, 7, 14, 30, 60];
+
+function isWhole(value, min, max) {
+    return Number.isInteger(value) && value >= min && value <= max;
+}
+
+function isPlace(surah, verse, edition) {
+    return isWhole(surah, 1, 114) && isKnownEdition(edition)
+        && isWhole(verse, 1, verseCountOf(edition, surah) || 286);
+}
+
+function cleanRevision(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set();
+    return list.filter(r => {
+        const ok = r && isWhole(r.surah, 1, 114) && isArabicEdition(r.rewayah)
+            && isWhole(r.step, 0, REVISION_DAYS.length - 1) && isDay(r.last) && isDay(r.due)
+            && !seen.has(`${r.surah}-${r.rewayah}`);
+        if (ok) seen.add(`${r.surah}-${r.rewayah}`);
+        return ok;
+    }).map(({ surah, rewayah, step, last, due }) => ({ surah, rewayah, step, last, due }));
+}
+
+function cleanPrefs(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    const keep = (key, ok) => { if (Object.hasOwn(raw, key) && ok(raw[key])) out[key] = raw[key]; };
+    const between = (min, max) => (v) => typeof v === 'number' && v >= min && v <= max;
+    keep('reciter', v => reciters.some(r => r.id === v));
+    keep('surah', v => typeof v === 'string' && /^\d{1,3}$/.test(v) && isWhole(Number(v), 1, 114));
+    keep('selectedRewayahId', isArabicEdition);
+    keep('fontScale', between(0.75, 1.35));
+    keep('speed', v => [0.75, 1, 1.25, 1.5].includes(v));
+    keep('volume', between(0, 1));
+    keep('language', v => v === 'ar' || v === 'en');
+    keep('textMode', v => v === null || ['arabic', 'both', 'english'].includes(v));
+    keep('loop', v => typeof v === 'boolean');
+    keep('keepAwake', v => typeof v === 'boolean');
+    keep('khatmaBy', v => v === null || isDay(v));
+    if (Array.isArray(raw.juzRead)) {
+        out.juzRead = [...new Set(raw.juzRead.filter(n => isWhole(n, 1, 30)))].sort((a, b) => a - b);
+    }
+    if (Array.isArray(raw.bookmarks)) {
+        out.bookmarks = raw.bookmarks.filter(b => b && isPlace(b.surah, b.verse, b.rewayah))
+            .slice(-BOOKMARK_LIMIT)
+            .map(b => ({ surah: b.surah, verse: b.verse, rewayah: b.rewayah, ts: Number.isFinite(b.ts) ? b.ts : 0 }));
+    }
+    if (Array.isArray(raw.revision)) out.revision = cleanRevision(raw.revision);
+    const place = raw.readingState;
+    if (place === null) {
+        out.readingState = null; // nothing opened yet, which is a place too
+    } else if (place && place.kind === 'juz' && isWhole(place.id, 1, 30)) {
+        out.readingState = { kind: 'juz', id: place.id };
+    } else if (place && place.kind === 'surah' && isPlace(place.id, place.verse || 1, place.rewayahId)) {
+        out.readingState = { kind: 'surah', id: place.id, rewayahId: place.rewayahId, verse: place.verse || 1 };
+    }
+    return out;
 }
 
 // Set while mirroring another tab's prefs (see the 'storage' listener). savePrefs
@@ -208,7 +349,7 @@ let applyingRemotePrefs = false;
 function savePrefs() {
     if (applyingRemotePrefs) return; // mirroring a remote update; never echo it back
     try {
-        localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+        writeStored(prefs);
     } catch (e) {
         // storage unavailable
     }
@@ -859,10 +1000,188 @@ function renderBilingualVerses(arabicText, englishText) {
     surahTextDisplay.replaceChildren(frag);
 }
 
-// Editions whose verses are elements (the Arabic mushaf view is one text node)
+// --- memorisation: recite from memory, then uncover each verse to check ----
+let memorising = false; // this visit only, and only while a surah is open
+
+// The Arabic cut into verses. Like the "Both" view, the cut falls only after a
+// verse marker, so every verse stays one whole text node and shaping is safe.
+function splitVerses(markedText) {
+    const verses = [];
+    let start = 0;
+    for (const m of markedText.matchAll(VERSE_MARKER_RE)) {
+        const end = m.index + m[0].length;
+        verses.push(markedText.slice(start, end).replace(/\s+/g, ' ').trim());
+        start = end;
+    }
+    return verses;
+}
+
+function renderMemoriseVerses(rawText) {
+    const frag = document.createDocumentFragment();
+    splitVerses(withAyahMarks(rawText.trim())).forEach((text, i) => {
+        const block = document.createElement('div');
+        block.className = 'verse-recall concealed';
+        block.dataset.verse = String(i + 1);
+        const num = document.createElement('button'); // its click is handled as a tap on the verse
+        num.type = 'button';
+        num.className = 'recall-num';
+        num.lang = currentLanguage;
+        num.textContent = localeNum(i + 1);
+        num.setAttribute('aria-label', translations[currentLanguage].recallShowVerse.replace('{n}', localeNum(i + 1)));
+        const ar = document.createElement('p');
+        ar.className = 'verse-ar';
+        ar.lang = 'ar';
+        ar.dir = 'rtl';
+        ar.textContent = text;
+        block.append(num, ar);
+        frag.appendChild(block);
+    });
+    surahTextDisplay.replaceChildren(frag);
+}
+
+function concealedVerses() {
+    return Array.from(surahTextDisplay.querySelectorAll('.verse-recall.concealed'));
+}
+
+function revealVerse(block, fromKeyboard) {
+    block.classList.remove('concealed');
+    block.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    if (readingStatus) readingStatus.textContent = block.querySelector('.verse-ar').textContent;
+    recallFrom = Number(block.dataset.verse) + 1;
+    renderRecallBar();
+    if (!fromKeyboard) return;
+    // The button just used is gone: on to the row below, or to the bar
+    const below = block.nextElementSibling;
+    if (below && below.classList.contains('concealed')) {
+        below.querySelector('.recall-num').focus({ preventScroll: true });
+        below.scrollIntoView({ block: 'nearest' });
+    } else {
+        (concealedVerses().length ? recallNextButton : recallRememberedButton).focus();
+    }
+}
+
+let recallFrom = 1; // "next" continues from the last verse uncovered
+
+function revealNextVerse() {
+    const hidden = concealedVerses();
+    const next = hidden.find(b => Number(b.dataset.verse) >= recallFrom) || hidden[0];
+    if (next) revealVerse(next);
+    if (hidden.length === 1) recallRememberedButton.focus(); // the button just used is gone
+}
+
+function toggleAllVerses() {
+    const conceal = !concealedVerses().length;
+    surahTextDisplay.querySelectorAll('.verse-recall').forEach(b => b.classList.toggle('concealed', conceal));
+    recallFrom = 1;
+    recallNote.textContent = '';
+    if (conceal) {
+        scrollToTopSmooth();
+        if (readingStatus) readingStatus.textContent = ''; // it still held the last verse
+    }
+    renderRecallBar();
+}
+
+// The verses of the surah asked for are on screen. While it loads the old ones
+// may still be in the page, and after a failed load there are none.
+function recallReady() {
+    return surahTextDisplay.getAttribute('aria-busy') === 'false' && !!surahTextDisplay.querySelector('.verse-recall');
+}
+
+// Anything sounding needs its own controls, so it takes the bottom edge instead
+function recallBarVisible() {
+    return memorising && currentReadingKind === 'surah' && !verseAudio.verse && audioPlayer.paused
+        && !surahTextDisplayContainer.classList.contains('hidden');
+}
+
+function renderRecallBar() {
+    if (memoriseToggle) {
+        memoriseToggle.classList.toggle('hidden', !(currentReadingKind === 'surah' && isArabicEdition(selectedRewayahId)));
+        memoriseToggle.classList.toggle('active', memorising);
+        memoriseToggle.setAttribute('aria-pressed', String(memorising));
+    }
+    if (!recallBar) return;
+    recallBar.classList.toggle('hidden', !recallBarVisible());
+    const left = concealedVerses().length;
+    const ready = recallReady();
+    recallNextButton.classList.toggle('hidden', !(ready && left));
+    const rate = ready && !left && !recallNote.textContent;
+    recallRememberedButton.classList.toggle('hidden', !rate);
+    recallAgainButton.classList.toggle('hidden', !rate);
+    recallAllButton.classList.toggle('hidden', !ready);
+    recallAllButton.textContent = translations[currentLanguage][left ? 'recallShowAll' : 'recallHideAll'];
+}
+
+// Surahs the reader has tested themselves on, each with a day to come back to it
+function recordRevision(remembered) {
+    if (!memorising || !currentSurahOrder || !recallReady() || concealedVerses().length) return;
+    const day = today();
+    const surah = currentSurahOrder;
+    const known = prefs.revision.find(r => r.surah === surah && r.rewayah === selectedRewayahId);
+    const entry = known || { surah, rewayah: selectedRewayahId, step: -1, last: '', due: '' };
+    // Remembering lengthens the wait only once the review is due. Before that the
+    // day already set stands, so extra practice never pushes a review away.
+    const due = !known || known.due <= day;
+    if (!remembered) entry.step = 0;
+    else if (due) entry.step = Math.min(entry.step + 1, REVISION_DAYS.length - 1);
+    if (!remembered || due) entry.due = dayAfter(day, REVISION_DAYS[entry.step]);
+    entry.last = day;
+    if (!known) prefs.revision.push(entry);
+    savePrefs();
+    renderRevision();
+    recallNote.textContent = revisionWhen(entry);
+    renderRecallBar();
+    recallAllButton.focus(); // the button just used is gone
+}
+
+function dayLabel(day) {
+    return dayParts(day).toLocaleDateString(currentLanguage === 'ar' ? 'ar-EG' : 'en-CA', { day: 'numeric', month: 'long' });
+}
+
+function revisionWhen(entry) {
+    const t = translations[currentLanguage];
+    return entry.due <= today() ? t.revisionReady : t.revisionNext.replace('{date}', dayLabel(entry.due));
+}
+
+let revisionDay = ''; // the day the list was last painted for
+
+function renderRevision() {
+    if (!revisionList) return;
+    revisionDay = today();
+    const rows = prefs.revision.slice().sort((a, b) => a.due.localeCompare(b.due) || a.surah - b.surah);
+    revisionList.replaceChildren(...rows.map(entry => {
+        const name = `${surahName(entry.surah)} · ${rewayahName(entry.rewayah)}`;
+        const row = document.createElement('li');
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'bookmark-open';
+        const when = document.createElement('span');
+        when.className = 'revision-when';
+        when.textContent = revisionWhen(entry);
+        open.append(name, when);
+        open.addEventListener('click', () => {
+            memorising = true;
+            applyViewState({ view: 'surah', surah: entry.surah, rewayah: entry.rewayah }, 'push');
+        });
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'bookmark-remove';
+        remove.textContent = '\u00d7';
+        remove.setAttribute('aria-label', `${translations[currentLanguage].revisionRemove}: ${name}`);
+        remove.addEventListener('click', () => {
+            prefs.revision = prefs.revision.filter(r => r.surah !== entry.surah || r.rewayah !== entry.rewayah);
+            savePrefs();
+            renderRevision();
+            updateResumeButton();
+        });
+        row.append(open, remove);
+        return row;
+    }));
+}
+
+// Views whose verses are elements (the Arabic mushaf view is one text node)
 function isVerseBlockView() {
     return currentReadingKind === 'surah'
-        && (selectedRewayahId === ENGLISH_REWAYAH || selectedRewayahId === BILINGUAL);
+        && (memorising || selectedRewayahId === ENGLISH_REWAYAH || selectedRewayahId === BILINGUAL);
 }
 
 // Where the readable area starts: just under the sticky reading bar.
@@ -967,6 +1286,12 @@ function highlightVerse(verseNum, options = {}) {
 // stream; ayahBaseUrl is the per-ayah everyayah.com set used by the verse-by-verse
 // reader (<base><SSS><VVV>.mp3). Every folder name below was checked with a HEAD
 // on 001001.mp3 (2026-10-16) - they are not derivable from the reciter's name. --->
+// The first twelve recite Hafs. The rest name their rewayah and have whole-surah
+// audio only: everyayah's per-ayah files follow the Hafs verse count. Every one of
+// their 114 files was checked on 2026-12-25. Deliberately left out: Doori from
+// Al-Kisa'i (our Doori is from Abu Amr), Warsh by the Asbahani tariq, and sets
+// that combine rewayat or use a variant our text does not print.
+const MP3QURAN = 'https://cdn.mp3quran.net/audio/';
 const reciters = [
     { id: 'Mishary-Alafasy', name: 'Mishary Rashid Alafasy', name_ar: 'مشاري راشد العفاسي', audioBaseUrl: 'https://server8.mp3quran.net/afs/', ayahBaseUrl: 'https://everyayah.com/data/Alafasy_128kbps/' },
     { id: 'Abdul-Basit', name: 'Abdul Basit Abdul Samad', name_ar: 'عبد الباسط عبد الصمد', audioBaseUrl: 'https://server7.mp3quran.net/basit/', ayahBaseUrl: 'https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/' },
@@ -979,22 +1304,82 @@ const reciters = [
     { id: 'Saad-Al-Ghamdi', name: 'Saad Al-Ghamdi', name_ar: 'سعد الغامدي', audioBaseUrl: 'https://server7.mp3quran.net/s_gmd/', ayahBaseUrl: 'https://everyayah.com/data/Ghamadi_40kbps/' },
     { id: 'Yasir-Aldosary', name: 'Yasir Ad-Dussary', name_ar: 'ياسر الدوسري', audioBaseUrl: 'https://server11.mp3quran.net/yasser/', ayahBaseUrl: 'https://everyayah.com/data/Yasser_Ad-Dussary_128kbps/' },
     { id: 'Nasser-Al-Qatami', name: 'Nasser Al-Qatami', name_ar: 'ناصر القطامي', audioBaseUrl: 'https://server6.mp3quran.net/qtm/', ayahBaseUrl: 'https://everyayah.com/data/Nasser_Alqatami_128kbps/' },
-    { id: 'Hani-Ar-Rifai', name: 'Hani Ar-Rifai', name_ar: 'هاني الرفاعي', audioBaseUrl: 'https://server8.mp3quran.net/hani/', ayahBaseUrl: 'https://everyayah.com/data/Hani_Rifai_192kbps/' }
+    { id: 'Hani-Ar-Rifai', name: 'Hani Ar-Rifai', name_ar: 'هاني الرفاعي', audioBaseUrl: 'https://server8.mp3quran.net/hani/', ayahBaseUrl: 'https://everyayah.com/data/Hani_Rifai_192kbps/' },
+    // Qaloon
+    { id: 'mahmoud-husary-r5', rewayah: 'Qaloon', name: 'Mahmoud Khalil Al-Husary', name_ar: 'محمود خليل الحصري', audioBaseUrl: `${MP3QURAN}mahmoud-husary/r5/` },
+    { id: 'ali-hudhaifi-r2', rewayah: 'Qaloon', name: 'Ali Al-Huthaify', name_ar: 'علي بن عبدالرحمن الحذيفي', audioBaseUrl: `${MP3QURAN}ali-hudhaifi/r2/` },
+    { id: 'dokali-alim-r1', rewayah: 'Qaloon', name: 'Al-Dokali Mohammad Al-Alim', name_ar: 'الدوكالي محمد العالم', audioBaseUrl: `${MP3QURAN}dokali-alim/r1/` },
+    { id: 'muhammad-abusnaina-r1', rewayah: 'Qaloon', name: 'Muhammad Abu Sneina', name_ar: 'محمد أبو سنينة', audioBaseUrl: `${MP3QURAN}muhammad-abusnaina/r1/` },
+    { id: 'muhammad-qeniwa-r1', rewayah: 'Qaloon', name: 'Mohammed Al-Amin Qeniwa', name_ar: 'محمد الأمين قنيوة', audioBaseUrl: `${MP3QURAN}muhammad-qeniwa/r1/` },
+    { id: 'ahmad-tarabulsi-r1', rewayah: 'Qaloon', name: 'Ahmad Al-Trabulsi', name_ar: 'أحمد الطرابلسي', audioBaseUrl: `${MP3QURAN}ahmad-tarabulsi/r1/` },
+    { id: 'tareq-daawob-r1', rewayah: 'Qaloon', name: 'Tareq Abdulgani Daawob', name_ar: 'طارق عبدالغني دعوب', audioBaseUrl: `${MP3QURAN}tareq-daawob/r1/` },
+    { id: 'nour-al-din-al-maslati-r1', rewayah: 'Qaloon', name: 'Nour Al-Din Al-Maslati', name_ar: 'نور الدين المسلاتي', audioBaseUrl: `${MP3QURAN}nour-al-din-al-maslati/r1/` },
+    { id: 'ibrahim-kshidan-r1', rewayah: 'Qaloon', name: 'Ibrahim Kshidan', name_ar: 'إبراهيم كشيدان', audioBaseUrl: `${MP3QURAN}ibrahim-kshidan/r1/` },
+    { id: 'marwan-akri-r1', rewayah: 'Qaloon', name: 'Marwan Al-Akri', name_ar: 'مروان العكري', audioBaseUrl: `${MP3QURAN}marwan-akri/r1/` },
+    { id: 'waleed-naehi-r1', rewayah: 'Qaloon', name: 'Waleed Al-Naehi', name_ar: 'وليد النائحي', audioBaseUrl: `${MP3QURAN}waleed-naehi/r1/` },
+    { id: 'ahmad-deeban-r5', rewayah: 'Qaloon', name: 'Ahmad Deban', name_ar: 'أحمد ديبان', audioBaseUrl: `${MP3QURAN}ahmad-deeban/r5/` },
+    // Warsh
+    { id: 'mahmoud-husary-r3', rewayah: 'Warsh', name: 'Mahmoud Khalil Al-Husary', name_ar: 'محمود خليل الحصري', audioBaseUrl: `${MP3QURAN}mahmoud-husary/r3/` },
+    { id: 'abdulbasit-abdulsamad-r2', rewayah: 'Warsh', name: 'Abdul Basit Abdul Samad', name_ar: 'عبد الباسط عبد الصمد', audioBaseUrl: `${MP3QURAN}abdulbasit-abdulsamad/r2/` },
+    { id: 'omar-kazabri-r1', rewayah: 'Warsh', name: 'Omar Al-Kazabri', name_ar: 'عمر القزابري', audioBaseUrl: `${MP3QURAN}omar-kazabri/r1/` },
+    { id: 'laayoun-kouchi-r1', rewayah: 'Warsh', name: 'Laayoun El Kouchi', name_ar: 'العيون الكوشي', audioBaseUrl: `${MP3QURAN}laayoun-kouchi/r1/` },
+    { id: 'yassen-jazairi-r1', rewayah: 'Warsh', name: 'Yassin Al-Jazairi', name_ar: 'القارئ ياسين', audioBaseUrl: `${MP3QURAN}yassen-jazairi/r1/` },
+    { id: 'rachid-belalia-r1', rewayah: 'Warsh', name: 'Rachid Belalia', name_ar: 'رشيد بلعالية', audioBaseUrl: `${MP3QURAN}rachid-belalia/r1/` },
+    { id: 'ibrahim-dosari-r1', rewayah: 'Warsh', name: 'Ibrahim Al-Dosari', name_ar: 'إبراهيم الدوسري', audioBaseUrl: `${MP3QURAN}ibrahim-dosari/r1/` },
+    { id: 'muhammad-saayed-r1', rewayah: 'Warsh', name: 'Mohammad Saayed', name_ar: 'محمد سايد', audioBaseUrl: `${MP3QURAN}muhammad-saayed/r1/` },
+    { id: 'abdelmoujib-benkirane-r1', rewayah: 'Warsh', name: 'Abdelmoujib Benkirane', name_ar: 'عبد المجيب بنكيران', audioBaseUrl: `${MP3QURAN}abdelmoujib-benkirane/r1/` },
+    { id: 'mustapha-gharbi-r1', rewayah: 'Warsh', name: 'Mustapha Gharbi', name_ar: 'مصطفى غربي', audioBaseUrl: `${MP3QURAN}mustapha-gharbi/r1/` },
+    { id: 'ahmad-deeban-r7', rewayah: 'Warsh', name: 'Ahmad Deban', name_ar: 'أحمد ديبان', audioBaseUrl: `${MP3QURAN}ahmad-deeban/r7/` },
+    // Doori
+    { id: 'mahmoud-husary-r4', rewayah: 'Doori', name: 'Mahmoud Khalil Al-Husary', name_ar: 'محمود خليل الحصري', audioBaseUrl: `${MP3QURAN}mahmoud-husary/r4/` },
+    { id: 'noreen-siddiq-r1', rewayah: 'Doori', name: 'Noreen Mohammad Siddiq', name_ar: 'نورين محمد صديق', audioBaseUrl: `${MP3QURAN}noreen-siddiq/r1/` },
+    { id: 'fateh-zubair-r1', rewayah: 'Doori', name: 'Al-Fateh Mohammad Al-Zubair', name_ar: 'الفاتح محمد الزبير', audioBaseUrl: `${MP3QURAN}fateh-zubair/r1/` },
+    { id: 'muftah-saltani-r1', rewayah: 'Doori', name: 'Muftah Al-Saltani', name_ar: 'مفتاح السلطني', audioBaseUrl: `${MP3QURAN}muftah-saltani/r1/` },
+    { id: 'ahmad-deeban-r6', rewayah: 'Doori', name: 'Ahmad Deban', name_ar: 'أحمد ديبان', audioBaseUrl: `${MP3QURAN}ahmad-deeban/r6/` },
+    // Shouba
+    { id: 'ali-hudhaifi-r3', rewayah: 'Shouba', name: 'Ali Al-Huthaify', name_ar: 'علي بن عبدالرحمن الحذيفي', audioBaseUrl: `${MP3QURAN}ali-hudhaifi/r3/` },
+    { id: 'ahmad-deeban-r2', rewayah: 'Shouba', name: 'Ahmad Deban', name_ar: 'أحمد ديبان', audioBaseUrl: `${MP3QURAN}ahmad-deeban/r2/` },
+    // Soosi
+    { id: 'abdulrasheed-sufi-r2', rewayah: 'Soosi', name: 'Abdulrasheed Soufi', name_ar: 'عبدالرشيد صوفي', audioBaseUrl: `${MP3QURAN}abdulrasheed-sufi/r2/` },
+    // Bazzi
+    { id: 'okasha-kameny-r2', rewayah: 'Bazzi', name: 'Okasha Kameny', name_ar: 'عكاشة كميني', audioBaseUrl: `${MP3QURAN}okasha-kameny/r2/` },
+    { id: 'ahmad-deeban-r4', rewayah: 'Bazzi', name: 'Ahmad Deban', name_ar: 'أحمد ديبان', audioBaseUrl: `${MP3QURAN}ahmad-deeban/r4/` },
+    // Qunbul
+    { id: 'ahmad-deeban-r3', rewayah: 'Qunbul', name: 'Ahmad Deban', name_ar: 'أحمد ديبان', audioBaseUrl: `${MP3QURAN}ahmad-deeban/r3/` }
 ];
 // <<< END ADDITION --->
 
 // Rewayah Data (Still needed for populating dropdown? Keep for now)
 // You might want to get this list dynamically from quranData.rewayaat keys later
 const rewayah = [
-    { id: 'Qaloon', name_ar: 'رواية قالون عن نافع' },
-    { id: 'Bazzi', name_ar: 'رواية البزي عن ابن كثير' },
-    { id: 'Doori', name_ar: 'رواية الدوري عن ابي عمرو' },
-    { id: 'Hafs', name_ar: 'رواية حفص عن عاصم' },
-    { id: 'Qunbul', name_ar: 'رواية قنبل عن ابن كثير' },
-    { id: 'Shouba', name_ar: 'رواية شعبة عن عاصم' },
-    { id: 'Soosi', name_ar: 'رواية السوسي عن ابي عمرو' },
-    { id: 'Warsh', name_ar: 'رواية ورش عن نافع' }
+    { id: 'Qaloon', name_en: 'Qaloon from Nafi', name_ar: 'رواية قالون عن نافع' },
+    { id: 'Bazzi', name_en: 'Al-Bazzi from Ibn Kathir', name_ar: 'رواية البزي عن ابن كثير' },
+    { id: 'Doori', name_en: 'Ad-Doori from Abu Amr', name_ar: 'رواية الدوري عن ابي عمرو' },
+    { id: 'Hafs', name_en: 'Hafs from Asim', name_ar: 'رواية حفص عن عاصم' },
+    { id: 'Qunbul', name_en: 'Qunbul from Ibn Kathir', name_ar: 'رواية قنبل عن ابن كثير' },
+    { id: 'Shouba', name_en: 'Shouba from Asim', name_ar: 'رواية شعبة عن عاصم' },
+    { id: 'Soosi', name_en: 'As-Soosi from Abu Amr', name_ar: 'رواية السوسي عن ابي عمرو' },
+    { id: 'Warsh', name_en: 'Warsh from Nafi', name_ar: 'رواية ورش عن نافع' }
 ];
+
+function rewayahName(id) {
+    const r = rewayah.find(item => item.id === id);
+    if (!r) return '';
+    return currentLanguage === 'ar' ? r.name_ar : r.name_en;
+}
+
+function selectedReciter() {
+    return reciters.find(r => r.id === reciterSelect.value) || null;
+}
+
+function reciterRewayah(reciter) {
+    return (reciter && reciter.rewayah) || 'Hafs';
+}
+
+function reciterLabel(reciter) {
+    if (!reciter) return '';
+    return `${currentLanguage === 'ar' ? reciter.name_ar : reciter.name} · ${rewayahName(reciterRewayah(reciter))}`;
+}
 
 // Map Rewayah ID to CSS font class
 const ENGLISH_REWAYAH = 'English'; // the translation reads through the same view as a rewayah
@@ -1030,8 +1415,8 @@ function editionForMode(mode) {
 }
 
 // The rewayah chosen in the picker. Kept apart from lastArabicEdition, which
-// follows whatever was opened: "Read along" opens Hafs (what the reciters
-// recite) and must not quietly change a Qaloon reader's choice.
+// follows whatever was opened: "Read along" opens the rewayah being recited
+// and must not quietly change a Qaloon reader's choice.
 function pickedRewayah() {
     return isArabicEdition(prefs.selectedRewayahId) ? prefs.selectedRewayahId : lastArabicEdition;
 }
@@ -1172,6 +1557,35 @@ const translations = {
         khatmaNone: "Mark a juz as read to start tracking a khatma.",
         khatmaContinue: "Continue: Juz {n}",
         khatmaReset: "Reset progress",
+        khatmaBy: "Finish by",
+        khatmaPerDay: "Ajzaa to read each day: {n}",
+        khatmaDaysEach: "Days for each juz: {n}",
+        khatmaDatePassed: "This date has passed. Choose a new one whenever you like.",
+        memorise: "Memorise",
+        recallBarLabel: "Memorisation",
+        recallNext: "Show next verse",
+        recallShowVerse: "Show verse {n}",
+        recallShowAll: "Show all",
+        recallHideAll: "Hide all",
+        recallRemembered: "Remembered",
+        recallAgain: "Review again",
+        revision: "Revision",
+        revisionReady: "Ready to review",
+        revisionNext: "Next review: {date}",
+        revisionRemove: "Remove from revision",
+        keepAwake: "Keep screen on",
+        backup: "Backup",
+        backupHint: "Your bookmarks, khatma, revision and settings are saved only on this device. Keep a copy as a file, or bring one back.",
+        backupSave: "Save a backup",
+        backupRestore: "Restore",
+        restoreTitle: "Restore this backup?",
+        restoreHint: "It replaces what is saved on this device now.",
+        restoreJuz: "Ajzaa read",
+        restoreLine: "{label}: now {now}, in the backup {file}",
+        restoreGo: "Replace",
+        restoreBad: "This file is not a Hasana backup.",
+        restoreFailed: "The backup could not be saved on this device. Nothing was changed.",
+        restoreDone: "Your backup has been restored.",
         openPdfEdition: "Open the PDF edition",
         verseByVerse: "Verse by verse",
         verseAudioBarLabel: "Verse by verse recitation",
@@ -1317,6 +1731,35 @@ const translations = {
         khatmaNone: "حدد جزءًا كمقروء لبدء تتبع الختمة.",
         khatmaContinue: "متابعة: الجزء {n}",
         khatmaReset: "إعادة تعيين التقدم",
+        khatmaBy: "الختم بحلول",
+        khatmaPerDay: "الأجزاء في اليوم: {n}",
+        khatmaDaysEach: "الأيام لكل جزء: {n}",
+        khatmaDatePassed: "مضى هذا التاريخ. اختر تاريخًا جديدًا متى شئت.",
+        memorise: "حفظ",
+        recallBarLabel: "الحفظ",
+        recallNext: "إظهار الآية التالية",
+        recallShowVerse: "إظهار الآية {n}",
+        recallShowAll: "إظهار الكل",
+        recallHideAll: "إخفاء الكل",
+        recallRemembered: "أتقنتها",
+        recallAgain: "أحتاج إلى مراجعة",
+        revision: "المراجعة",
+        revisionReady: "حان وقت المراجعة",
+        revisionNext: "المراجعة القادمة: {date}",
+        revisionRemove: "إزالة من المراجعة",
+        keepAwake: "إبقاء الشاشة مضاءة",
+        backup: "نسخة احتياطية",
+        backupHint: "علاماتك وختمتك ومراجعتك وإعداداتك محفوظة على هذا الجهاز فقط. احتفظ بنسخة منها في ملف، أو استعد نسخة سابقة.",
+        backupSave: "حفظ نسخة",
+        backupRestore: "استعادة",
+        restoreTitle: "استعادة هذه النسخة؟",
+        restoreHint: "ستحل محل المحفوظ على هذا الجهاز الآن.",
+        restoreJuz: "الأجزاء المقروءة",
+        restoreLine: "{label}: الآن {now}، وفي النسخة {file}",
+        restoreGo: "استبدال",
+        restoreBad: "هذا الملف ليس نسخة احتياطية من حسنة.",
+        restoreFailed: "تعذّر حفظ النسخة على هذا الجهاز. لم يتغير شيء.",
+        restoreDone: "تمت استعادة نسختك.",
         openPdfEdition: "فتح نسخة PDF",
         verseByVerse: "آية آية",
         verseAudioBarLabel: "تلاوة آية آية",
@@ -1441,11 +1884,19 @@ function populateReciters(lang) {
 
     // Add actual reciters
     // <<< MODIFIED: Use the new reciters array --->
+    const groups = new Map(); // one per rewayah, in the order the list introduces them
     reciters.forEach(reciter => {
+        const id = reciterRewayah(reciter);
+        if (!groups.has(id)) {
+            const group = document.createElement('optgroup');
+            group.label = rewayahName(id);
+            groups.set(id, group);
+            reciterSelect.appendChild(group);
+        }
         const option = document.createElement('option');
-        option.value = reciter.id; // Use the ID (folder name) as the value
+        option.value = reciter.id;
         option.textContent = lang === 'ar' ? reciter.name_ar : reciter.name; // Use appropriate name based on lang
-        reciterSelect.appendChild(option);
+        groups.get(id).appendChild(option);
     });
     // <<< END MODIFICATION --->
 
@@ -1608,6 +2059,12 @@ function isSectionVisible(id) {
     return !document.getElementById(id).classList.contains('hidden');
 }
 
+function applyVolume(volume) {
+    audioPlayer.volume = volume;
+    if (versePlayer) versePlayer.volume = volume;
+    volumeBar.value = String(volume);
+}
+
 function togglePlayback() {
     const player = activePlayer();
     if (player.paused) player.play().catch(() => {});
@@ -1621,8 +2078,7 @@ function setPlayIcon(button, playing) {
 }
 
 function renderNowPlaying() {
-    const reciter = reciters.find(r => r.id === reciterSelect.value);
-    const reciterName = reciter ? (currentLanguage === 'ar' ? reciter.name_ar : reciter.name) : '';
+    const reciterName = reciterLabel(selectedReciter());
     const order = surahSelect.value;
     const title = order ? `${localeNum(order)}. ${surahName(order)}` : '';
     const playing = !audioPlayer.paused;
@@ -1661,19 +2117,22 @@ function renderSeek() {
     dockProgressFill.style.transform = `scaleX(${fraction})`;
 }
 
-// The dock and the verse bar share the bottom edge and are never both up: only
-// one of the two players can be sounding.
+// The dock, the verse bar and the memorisation bar share the bottom edge, and only
+// one is ever up. Memorising pauses the recitation, so its dock is not needed
+// unless something outside the page, such as a headset, starts it again.
 function updateDock() {
     if (!playerDock) return;
-    const show = dockActive && !verseAudio.verse && !isSectionVisible('audible-section');
+    renderRecallBar();
+    const recall = recallBarVisible();
+    const show = dockActive && !recall && !verseAudio.verse && !isSectionVisible('audible-section');
     playerDock.classList.toggle('hidden', !show);
-    document.body.classList.toggle('has-dock', show || !!verseAudio.verse);
+    document.body.classList.toggle('has-dock', show || recall || !!verseAudio.verse);
 }
 
 function populateListenList() {
     if (!listenList || !quranData.surahs) return;
     listenList.replaceChildren(...quranData.surahs.map(surah => {
-        const row = buildSurahRow(surah, 'Hafs');
+        const row = buildSurahRow(surah, reciterRewayah(selectedReciter()));
         row.addEventListener('click', () => {
             if (String(surah.order) === surahSelect.value) togglePlayback();
             else playAudioSurah(surah.order);
@@ -1692,7 +2151,7 @@ function updateMediaSessionMetadata() {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
     const order = verseAudio.verse ? verseAudio.surah : surahSelect.value; // whichever is sounding
     const surah = (quranData.surahs || []).find(s => String(s.order) === String(order));
-    const reciter = reciters.find(r => r.id === reciterSelect.value);
+    const reciter = verseAudio.verse ? verseReciter() : selectedReciter();
     if (!surah || !reciter) {
         navigator.mediaSession.metadata = null;
         return;
@@ -1702,7 +2161,7 @@ function updateMediaSessionMetadata() {
     try {
         navigator.mediaSession.metadata = new MediaMetadata({
             title: isAr && name.startsWith('سورة ') ? name : (isAr ? `سورة ${name}` : `Surah ${name}`),
-            artist: isAr ? reciter.name_ar : reciter.name,
+            artist: reciterLabel(reciter),
             album: isAr ? 'حسنة' : 'Hasana',
             artwork: [
                 { src: new URL('icons/icon-192.png', document.baseURI).href, sizes: '192x192', type: 'image/png' },
@@ -1859,6 +2318,8 @@ function showSurahSelectionUI() {
     }
     renderTextModeSwitches();
     updateReadableToggleVisibility();
+    syncWakeLock();
+    renderRevision(); // "ready to review" depends on the day
     updateResumeButton();
     prefs.ui.view = 'selection'; // session restore knows we left the reading view
     savePrefs();
@@ -1887,9 +2348,10 @@ function renderTextModeSwitches() {
 let openingVerse = null; // the verse the load in progress will land on
 
 // Swap the open surah to another edition without losing the verse
-function reopenInEdition(edition) {
+function reopenInEdition(edition, { memorise = false } = {}) {
     // Mid-load there is nothing on screen to measure; use where that load is headed
     const verse = clampVerseToEdition(openingVerse || currentReadingVerse(), edition, currentSurahOrder);
+    memorising = memorise; // only now: the line above measured the view being left
     selectedRewayahId = edition;
     if (verse && verse > 1) pendingVerseScroll = verse;
     appViewState = { view: 'surah', surah: currentSurahOrder, rewayah: edition, verse: verse > 1 ? verse : undefined };
@@ -1908,6 +2370,7 @@ function showSurahTextUI() {
     ['selection-edition-switch', 'divided-quran-container'].forEach(id => document.getElementById(id).classList.add('hidden'));
     renderTextModeSwitches();
     updateReadableToggleVisibility();
+    syncWakeLock();
     updateResumeButton(); // ADDED: hide resume while reading
     updateJuzReadToggle(); // ADDED: the khatma read/unread button is juz-view only
     renderVerseAudioBar(); // ADDED: verse-by-verse is surah-view only
@@ -2074,6 +2537,9 @@ async function displaySurahText(rewayahId, surahOrder) {
     resetReadingPlayback(); // a new text invalidates any running recitation
     // --- ADDED: Update current Surah tracker ---
     currentSurahOrder = parseInt(surahOrder, 10); // Ensure it's a number
+    if (!isArabicEdition(rewayahId)) memorising = false;
+    if (memorising) audioPlayer.pause(); // reciting from memory, not along with a reciter
+    const mirrored = applyingRemotePrefs; // reopened for another tab, not by this reader
     currentReadingKind = 'surah'; // ADDED
     currentJuzNumber = null; // ADDED
     const requestSeq = ++displayRequestSeq; // ADDED: invalidate any in-flight load
@@ -2086,6 +2552,7 @@ async function displaySurahText(rewayahId, surahOrder) {
     const verseToScroll = pendingVerseScroll;
     pendingVerseScroll = null;
     openingVerse = verseToScroll;
+    recallNote.textContent = ''; // the last answer was about the previous text
     clearVerseHighlight(); // cancel any pending fade-restore from the previous surah
 
     const loadingKey = translations[currentLanguage].loading;
@@ -2192,6 +2659,9 @@ async function displaySurahText(rewayahId, surahOrder) {
             renderEnglishVerses(text);
         } else if (isBilingual) {
             renderBilingualVerses(text, translation);
+        } else if (memorising) {
+            renderMemoriseVerses(text);
+            recallFrom = verseToScroll || 1;
         } else {
             surahTextDisplay.textContent = withAyahMarks(text.trim());
         }
@@ -2204,7 +2674,7 @@ async function displaySurahText(rewayahId, surahOrder) {
         if (readingStatus) readingStatus.textContent = translations[currentLanguage].surahLoaded.replace('{name}', announcedName);
         prefs.readingState = { kind: 'surah', id: currentSurahOrder, rewayahId: rewayahId };
         prefs.ui.view = 'surah';
-        savePrefs();
+        if (!mirrored) savePrefs();
 
         // Update navigation
         updateNavigationButtons(surahOrder);
@@ -2225,7 +2695,8 @@ async function displaySurahText(rewayahId, surahOrder) {
         if (requestSeq !== displayRequestSeq) return; // superseded while waiting on the font
         hideReadingSkeleton();
 
-        currentReadingScrollKey = `surah-${currentSurahOrder}-${rewayahId}`;
+        // Memorising has its own layout, so it neither uses nor replaces the saved place
+        currentReadingScrollKey = memorising ? null : `surah-${currentSurahOrder}-${rewayahId}`;
         if (verseToScroll) {
             highlightVerse(verseToScroll); // deep-linked verse jump (scroll + highlight)
         } else {
@@ -2800,6 +3271,7 @@ function switchSection(sectionId, options = {}) {
         }
     } else {
         // If switching AWAY from readable section, ensure PDF viewer is hidden
+        memorising = false;
         resetReadingPlayback();
         if (pdfViewerContainer) pdfViewerContainer.classList.add('hidden');
         // Hide other readable elements if needed (handled by existing logic)
@@ -2831,6 +3303,7 @@ function switchSection(sectionId, options = {}) {
         currentReadingScrollKey = null;
         currentSurahOrder = null;
         currentJuzNumber = null;
+        syncWakeLock();
     }
     // NOTE: no history write here on purpose. This used to replaceState over the
     // entry the user was sitting on, so navigating away from a surah destroyed
@@ -2944,6 +3417,7 @@ function applyViewState(state, mode) {
 window.addEventListener('popstate', (event) => {
     if (!quranData || !quranData.surahs) return; // data not ready yet
     if (!event.state && window.location.hash) return; // "Skip to content", not a view change
+    memorising = false; // Back and Forward always open the text itself
     const state = event.state && event.state.view ? event.state : { view: 'selection' };
     applyViewState(state, 'none');
 });
@@ -3016,6 +3490,7 @@ function updateDynamicLanguage(lang) {
     updateMediaSessionMetadata(); // title/reciter are language-dependent
     renderSleepStatus();
     renderBookmarks(); // bookmark labels carry translated surah names
+    renderRevision();
     renderKhatma();
     updateJuzReadToggle();
     renderVerseAudioBar();
@@ -3095,16 +3570,19 @@ function updateResumeButton() {
             : (verse > 1 ? verseLabel(id, verse) : surahName(id));
         resumeReadingButton.textContent = `${translations[currentLanguage].resumeReading}: ${place}`;
     }
-    if (bookmarksPanel) {
-        bookmarksPanel.classList.toggle('hidden', !(onSelectionScreen && prefs.bookmarks.length));
-    }
+    if (libraryPanel) libraryPanel.classList.toggle('hidden', !onSelectionScreen);
+    if (bookmarksPanel) bookmarksPanel.classList.toggle('hidden', !prefs.bookmarks.length);
+    if (revisionPanel) revisionPanel.classList.toggle('hidden', !prefs.revision.length);
 }
 
 function resumeReading() {
     const state = prefs.readingState;
     if (!state) return;
     if (state.kind === 'surah') {
-        applyViewState({ view: 'surah', surah: state.id, rewayah: state.rewayahId || 'Qaloon' }, 'push');
+        const rewayahId = state.rewayahId || 'Qaloon';
+        // The saved offset is exact. Without one, as after a restore, go to the verse.
+        const exact = prefs.scroll && prefs.scroll.key === `surah-${state.id}-${rewayahId}`;
+        applyViewState({ view: 'surah', surah: state.id, rewayah: rewayahId, verse: !exact && state.verse > 1 ? state.verse : undefined }, 'push');
     } else if (state.kind === 'juz') {
         applyViewState({ view: 'juz', juz: state.id }, 'push');
     }
@@ -3211,10 +3689,14 @@ function verseAudioAvailable() {
 }
 
 function currentReciterAyahBase() {
-    // A reader who has never opened the player has no reciter selected; the
-    // verse reader still needs one, so fall back to the first in the list.
-    const reciter = reciters.find(r => r.id === reciterSelect.value) || reciters[0];
-    return reciter ? reciter.ayahBaseUrl : null;
+    return verseReciter().ayahBaseUrl;
+}
+
+// Only the Hafs reciters have per-ayah files. With anyone else selected, verse
+// by verse falls back to the first in the list rather than disappearing.
+function verseReciter() {
+    const reciter = selectedReciter();
+    return reciter && reciter.ayahBaseUrl ? reciter : reciters[0];
 }
 
 function ayahUrl(surah, verse) {
@@ -3417,6 +3899,151 @@ function renderKhatma() {
         }
     }
     if (khatmaResetButton) khatmaResetButton.classList.toggle('hidden', !done);
+    renderKhatmaPlan(30 - done);
+}
+
+// A pace for the reader's own date. It only looks ahead: no streaks, and nothing
+// is said about days that were missed.
+function renderKhatmaPlan(left) {
+    if (!khatmaPlan || !khatmaDateInput) return;
+    const t = translations[currentLanguage];
+    khatmaDateInput.min = today();
+    if (document.activeElement !== khatmaDateInput) khatmaDateInput.value = prefs.khatmaBy || '';
+    let text = '';
+    if (prefs.khatmaBy && left) {
+        const days = daysBetween(today(), prefs.khatmaBy) + 1; // today counts
+        if (days < 1) text = t.khatmaDatePassed;
+        else if (left >= days) text = t.khatmaPerDay.replace('{n}', localeNum(Math.ceil(left / days)));
+        else text = t.khatmaDaysEach.replace('{n}', localeNum(Math.floor(days / left)));
+    }
+    khatmaPlan.textContent = text;
+    khatmaPlan.classList.toggle('hidden', !text);
+}
+
+// --- keep the screen on while a text is open (the reader's choice) ---------
+let wakeLock = null;
+let wakeLockPending = false;
+let wakeLockAsked = false; // something changed while a request was pending
+
+function wantsWakeLock() {
+    return prefs.keepAwake && !!currentReadingKind && document.visibilityState === 'visible'
+        && isSectionVisible('readable-section') && !surahTextDisplayContainer.classList.contains('hidden');
+}
+
+async function syncWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    if (wakeLockPending) { wakeLockAsked = true; return; }
+    if (!wantsWakeLock()) {
+        const held = wakeLock;
+        wakeLock = null;
+        if (held) held.release().catch(() => {});
+        return;
+    }
+    if (wakeLock) return;
+    wakeLockPending = true;
+    let granted = false;
+    try {
+        const lock = await navigator.wakeLock.request('screen');
+        // The browser drops it when the page is hidden or the battery is low
+        lock.addEventListener('release', () => { if (wakeLock === lock) wakeLock = null; });
+        wakeLock = lock.released ? null : lock;
+        granted = true;
+    } catch (e) {
+        // refused (low power mode, for example); the screen just behaves as usual
+    }
+    wakeLockPending = false;
+    const again = wakeLockAsked || (granted && !wantsWakeLock()); // the reader left while it was being granted
+    wakeLockAsked = false;
+    if (again) syncWakeLock();
+}
+
+function updateAwakeToggle() {
+    if (!awakeToggle) return;
+    awakeToggle.classList.toggle('hidden', !('wakeLock' in navigator));
+    awakeToggle.classList.toggle('active', prefs.keepAwake);
+    awakeToggle.setAttribute('aria-pressed', String(prefs.keepAwake));
+    syncWakeLock();
+}
+
+// --- backup: with no accounts, a file is how a reader keeps their place ----
+const BACKUP_KEYS = ['language', 'reciter', 'surah', 'selectedRewayahId', 'fontScale', 'speed', 'volume', 'textMode', 'loop',
+    'keepAwake', 'khatmaBy', 'juzRead', 'bookmarks', 'revision', 'readingState'];
+const BACKUP_MAX_BYTES = 1024 * 1024;
+
+function saveBackup() {
+    const backup = {
+        app: 'hasana',
+        version: 1,
+        saved: today(),
+        theme: document.documentElement.getAttribute('data-theme'),
+        prefs: Object.fromEntries(BACKUP_KEYS.map(key => [key, prefs[key]]))
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `hasana-backup-${backup.saved}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+let pendingRestore = null;
+
+async function readBackup(file) {
+    pendingRestore = null;
+    backupStatus.textContent = '';
+    try {
+        if (file.size > BACKUP_MAX_BYTES) throw new Error('too large');
+        const backup = JSON.parse(await file.text());
+        if (!backup || backup.app !== 'hasana' || backup.version !== 1) throw new Error('not a Hasana backup');
+        const data = cleanPrefs(backup.prefs);
+        if (!Object.keys(data).length) throw new Error('empty');
+        pendingRestore = { data, theme: ['light', 'dark'].includes(backup.theme) ? backup.theme : null };
+    } catch (e) {
+        backupStatus.textContent = translations[currentLanguage].restoreBad;
+        return;
+    }
+    const t = translations[currentLanguage];
+    const { data } = pendingRestore;
+    document.getElementById('restore-details').replaceChildren(
+        ...[[t.bookmarks, 'bookmarks'], [t.restoreJuz, 'juzRead'], [t.revision, 'revision']].map(([label, key]) => {
+            const li = document.createElement('li');
+            li.textContent = t.restoreLine.replace('{label}', label)
+                .replace('{now}', localeNum(prefs[key].length))
+                .replace('{file}', localeNum((data[key] || prefs[key]).length));
+            return li;
+        }));
+    restoreDialog.returnValue = '';
+    restoreDialog.showModal();
+}
+
+function applyRestore() {
+    if (!pendingRestore) return;
+    const { data, theme } = pendingRestore;
+    pendingRestore = null;
+    const before = { ...prefs };
+    // Memory first: every scroll saves this object, so writing only to storage
+    // would be undone a moment later.
+    Object.assign(prefs, data, { scroll: null });
+    savePrefs();
+    let stored = null;
+    try { stored = localStorage.getItem(PREFS_KEY); } catch (e) { /* storage unavailable */ }
+    if (stored !== JSON.stringify(prefs)) {
+        Object.assign(prefs, before);
+        backupStatus.textContent = translations[currentLanguage].restoreFailed;
+        return;
+    }
+    try {
+        if (theme) localStorage.setItem('hasana-theme', theme);
+        sessionStorage.setItem('hasana-restored', '1');
+    } catch (e) { /* the restore itself is already saved */ }
+    if (data.language) {
+        const url = new URL(window.location.href); // ?lang= wins over the saved language
+        url.searchParams.set('lang', data.language);
+        history.replaceState(history.state, '', url);
+    }
+    window.location.reload(); // start again from the restored data
 }
 
 // The toolbar's read/unread button belongs to the juz view only - a surah is
@@ -3562,6 +4189,7 @@ function handleVerseTap(event) {
         // English verses are elements, so the tapped one is simply the ancestor
         const block = event.target.closest('[data-verse]');
         if (!block) return;
+        if (block.classList.contains('concealed')) { revealVerse(block, event.detail === 0); return; }
         showVerseActions(parseInt(block.dataset.verse, 10), event.clientX, event.clientY);
         return;
     }
@@ -3741,7 +4369,7 @@ function handleGlobalKeydown(event) {
 
     // While reading, Space and the arrows keep their normal browser meaning until
     // a recitation has actually been started.
-    const playerInUse = verseAudio.verse || dockActive || isSectionVisible('audible-section');
+    const playerInUse = verseAudio.verse || (dockActive && !recallBarVisible()) || isSectionVisible('audible-section');
     if (event.key === ' ') {
         if (playerInUse) {
             event.preventDefault();
@@ -3777,6 +4405,7 @@ reciterSelect.addEventListener('change', () => { // MODIFIED: persist selection
     resumeSeekPending = false;
     clearAudioPos(); // ADDED: changing reciter resets the saved audio position
     updateAudioSource();
+    populateListenList(); // verse counts differ between rewayat
     if (wasPlaying) audioPlayer.play().catch(() => {}); // same surah, new voice
 });
 // --- player controls: Listen panel + dock ---
@@ -3786,11 +4415,13 @@ const stepSurah = (delta) => playAudioSurah(parseInt(surahSelect.value, 10) + de
     ['audio-next', () => stepSurah(1)], ['dock-next', () => stepSurah(1)],
     ['dock-open', () => switchToSection('audible-section')],
     ['dock-close', () => { audioPlayer.pause(); dockActive = false; updateDock(); }],
-    // The reciters recite Hafs, so that is the text to follow them in.
-    ['read-along', () => applyViewState({
-        view: 'surah', surah: parseInt(surahSelect.value, 10),
-        rewayah: currentLanguage === 'en' || selectionMode() === 'both' ? BILINGUAL : 'Hafs'
-    }, 'push')]
+    // Follow the reciter in the text being recited. "Both" is Hafs, so it only
+    // stands in for a Hafs recitation.
+    ['read-along', () => {
+        const recited = reciterRewayah(selectedReciter());
+        const both = recited === 'Hafs' && (currentLanguage === 'en' || selectionMode() === 'both');
+        applyViewState({ view: 'surah', surah: parseInt(surahSelect.value, 10), rewayah: both ? BILINGUAL : recited }, 'push');
+    }]
 ].forEach(([id, handler]) => document.getElementById(id).addEventListener('click', handler));
 
 seekBar.addEventListener('input', () => {
@@ -3806,8 +4437,7 @@ seekBar.addEventListener('change', () => {
     seekBar.addEventListener(type, () => setTimeout(() => { seeking = false; renderSeek(); }, 0));
 });
 volumeBar.addEventListener('input', () => {
-    audioPlayer.volume = Number(volumeBar.value);
-    if (versePlayer) versePlayer.volume = audioPlayer.volume;
+    applyVolume(Number(volumeBar.value));
     prefs.volume = audioPlayer.volume;
     savePrefs();
 });
@@ -4240,12 +4870,60 @@ reciterSelect.addEventListener('change', () => {
 if (openPdfEditionButton) {
     openPdfEditionButton.addEventListener('click', () => applyViewState({ view: 'pdf' }, 'push'));
 }
-if (bookmarksToggle) {
-    bookmarksToggle.addEventListener('click', () => {
-        const open = bookmarksList.classList.toggle('hidden');
-        bookmarksToggle.setAttribute('aria-expanded', String(!open));
+// Bookmarks, Revision and Backup share one row; opening one closes the others
+function openPanel(toggle, open) {
+    libraryPanel.querySelectorAll('[aria-controls]').forEach(button => {
+        const on = open && button === toggle;
+        button.setAttribute('aria-expanded', String(on));
+        document.getElementById(button.getAttribute('aria-controls')).classList.toggle('hidden', !on);
     });
 }
+libraryPanel.querySelectorAll('[aria-controls]').forEach(button => {
+    button.addEventListener('click', () => openPanel(button, button.getAttribute('aria-expanded') !== 'true'));
+});
+document.getElementById('backup-save').addEventListener('click', saveBackup);
+document.getElementById('backup-restore').addEventListener('click', () => backupFileInput.click());
+backupFileInput.addEventListener('change', () => {
+    const file = backupFileInput.files[0];
+    backupFileInput.value = ''; // so the same file can be chosen again
+    if (file) readBackup(file);
+});
+restoreDialog.addEventListener('close', () => {
+    if (restoreDialog.returnValue === 'restore') applyRestore();
+    pendingRestore = null;
+});
+khatmaDateInput.addEventListener('change', () => {
+    prefs.khatmaBy = isDay(khatmaDateInput.value) ? khatmaDateInput.value : null;
+    savePrefs();
+    renderKhatma();
+});
+awakeToggle.addEventListener('click', () => {
+    prefs.keepAwake = !prefs.keepAwake;
+    savePrefs();
+    updateAwakeToggle();
+});
+document.addEventListener('visibilitychange', () => {
+    syncWakeLock();
+    // A tab left open overnight still shows yesterday's days
+    if (document.visibilityState === 'visible' && quranData.surahs && revisionDay !== today()) {
+        renderRevision();
+        renderKhatma();
+    }
+});
+const stopMemorising = () => { reopenInEdition(selectedRewayahId); syncUrl(true); };
+memoriseToggle.addEventListener('click', () => {
+    if (memorising) { stopMemorising(); return; }
+    reopenInEdition(selectedRewayahId, { memorise: true });
+    syncUrl(true);
+});
+recallNextButton.addEventListener('click', revealNextVerse);
+recallAllButton.addEventListener('click', toggleAllVerses);
+recallRememberedButton.addEventListener('click', () => recordRevision(true));
+recallAgainButton.addEventListener('click', () => recordRevision(false));
+document.getElementById('recall-stop').addEventListener('click', () => {
+    stopMemorising();
+    memoriseToggle.focus({ preventScroll: true }); // the bar is gone, and the place is kept
+});
 // A tap anywhere else, or any scroll, dismisses the verse popover.
 document.addEventListener('click', (event) => {
     if (!verseActionsTarget) return;
@@ -4346,8 +5024,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         audioPlayer.playbackRate = parseFloat(speedSelect.value) || 1;
     }
     if (prefs.volume >= 0 && prefs.volume <= 1) {
-        audioPlayer.volume = prefs.volume;
-        volumeBar.value = String(prefs.volume);
+        applyVolume(prefs.volume);
     }
     audioPlayer.loop = !!prefs.loop;
     updateLoopButtonState();
@@ -4355,6 +5032,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     populateListenList();
     updateAudioSource();
     setupMediaSession();
+    updateAwakeToggle();
+    try {
+        if (sessionStorage.getItem('hasana-restored')) {
+            sessionStorage.removeItem('hasana-restored');
+            backupStatus.textContent = translations[currentLanguage].restoreDone;
+            openPanel(document.getElementById('backup-toggle'), true);
+        }
+    } catch (e) { /* storage unavailable */ }
     renderBookmarks();
     renderKhatma();
     updateDynamicLanguage(currentLanguage);
@@ -4498,6 +5183,7 @@ async function displayJuzText(juzNumber) {
     // Update current Surah tracker (set to null since we're displaying a Juz, not a specific Surah)
     currentSurahOrder = null;
     currentReadingKind = 'juz'; // ADDED
+    memorising = false;
     currentJuzNumber = parseInt(juzNumber, 10); // ADDED
     const requestSeq = ++displayRequestSeq; // ADDED: invalidate any in-flight load
     pendingVerseScroll = null; // a Juz has no deep-linked verse; don't inherit one from a surah
@@ -4611,6 +5297,7 @@ function switchReadableSection(sectionId) {
         activeButton.setAttribute('aria-current', 'true'); // ADDED
     }
 
+    memorising = false;
     currentSurahOrder = null; // ADDED: reset tracker when leaving the reading view
     currentReadingKind = null; // ADDED
     currentReadingScrollKey = null;
@@ -4717,13 +5404,25 @@ window.addEventListener('storage', (event) => {
         return;
     }
     if (event.key !== PREFS_KEY) return;
+    let mended = null;
     try {
-        const incoming = event.newValue ? JSON.parse(event.newValue) : null;
+        let incoming = event.newValue ? JSON.parse(event.newValue) : null;
         if (!incoming) return;
+        mended = mendOldBlob(incoming);
+        if (mended) incoming = mended;
         applyingRemotePrefs = true; // suppress the write-back echo for everything below
-        if (incoming.language && (incoming.language === 'ar' || incoming.language === 'en') && incoming.language !== currentLanguage) {
-            switchLanguage(incoming.language);
-        }
+        // Take the other tab's data into this tab's copy. savePrefs() writes the
+        // whole blob on every scroll, so a tab still holding the old bookmarks,
+        // khatma or revision list would write them back over the new ones.
+        const shared = cleanPrefs(incoming);
+        // The place belongs to whichever tab is reading. A tab with no text open
+        // follows it, or its next save would bring an older place back.
+        if (currentReadingKind) delete shared.readingState;
+        else if (incoming.scroll && typeof incoming.scroll.key === 'string') prefs.scroll = incoming.scroll;
+        // Before the assignment: it resets textMode
+        if (shared.language && shared.language !== currentLanguage) switchLanguage(shared.language);
+        const shown = selectionMode() + pickedRewayah();
+        Object.assign(prefs, shared);
         if (quranData && quranData.surahs) {
             // Decide whether the audio actually needs re-pointing BEFORE touching the
             // selects. Assigning audioPlayer.src re-runs the media load algorithm even
@@ -4745,6 +5444,12 @@ window.addEventListener('storage', (event) => {
             if (currentReadingKind !== 'surah' && isKnownEdition(incoming.selectedRewayahId)) {
                 selectedRewayahId = incoming.selectedRewayahId;
             }
+            // Only when the choice changed: this runs on every scroll in the other tab
+            if (shown !== selectionMode() + pickedRewayah()) {
+                if (!currentReadingKind) lastArabicEdition = pickedRewayah();
+                if (isSectionVisible('readable-section') && !surahButtonsContainer.classList.contains('hidden')) showSurahSelectionUI();
+            }
+            applyVolume(prefs.volume);
             if (speedSelect && !isNaN(parseFloat(incoming.speed))) {
                 speedSelect.value = String(incoming.speed);
                 audioPlayer.playbackRate = parseFloat(incoming.speed) || 1;
@@ -4757,12 +5462,22 @@ window.addEventListener('storage', (event) => {
                 audioPos = null;
                 updateAudioSource();
             }
+            if (reciterChanged) populateListenList();
+            renderBookmarks();
+            renderKhatma();
+            updateJuzReadToggle();
+            renderRevision();
+            updateResumeButton();
+            updateAwakeToggle();
         }
-        if (incoming.language) prefs.language = incoming.language;
     } catch (e) {
         // malformed payload; ignore
     } finally {
         applyingRemotePrefs = false;
+    }
+    if (mended) {
+        // Its own place and settings stay as it wrote them. It never echoes, so this ends here.
+        try { writeStored(mended); } catch (e) { /* storage unavailable */ }
     }
 });
 

@@ -6,6 +6,27 @@ added. Dates are the dates of the work, not of the tag - versions up to 2.6.0
 were applied retroactively on 2026-10-16, when the project was first tagged
 properly.
 
+## 4.1.0 - 2026-12-25
+
+Listen in the rewayah you read, memorise from the text, and keep your place safe.
+
+**Added**
+- **Recitation in all eight rewayat.** 34 complete recitations join the twelve
+  Hafs reciters: Qaloon, Warsh, Ad-Doori, Shouba, As-Soosi, Al-Bazzi and Qunbul.
+  "Read along" opens the text of the rewayah being recited.
+- **Memorise.** Hide a surah in any rewayah, recite it from memory and uncover it
+  verse by verse. Say how it went and it joins a revision list with a day to come
+  back to it. The list stays on your device.
+- **Backup and restore.** Save your bookmarks, khatma, revision list, place and settings
+  as a file and bring them back on any device. There are still no accounts.
+- **A date for your khatma.** Choose when you would like to finish and see the
+  pace that gets you there.
+- **Keep screen on** while reading, on browsers that support it.
+
+**Fixed**
+- With the site open in two tabs, an older tab could overwrite bookmarks and
+  khatma progress saved in the newer one.
+
 ## 4.0.0 - 2026-12-23
 
 Listening and reading stop being two separate places: the recitation follows you

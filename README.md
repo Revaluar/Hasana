@@ -4,7 +4,7 @@ A simple, fast, responsive, and modest single-page web application for listening
 
 ## Features
 
-*   **Reciter Selection:** Choose from multiple available reciters (Qaris).
+*   **Reciter Selection:** Choose from 46 complete recitations across all eight rewayat, grouped by rewayah.
 *   **Surah Selection:** Tap any of the 114 Surahs in the list to play it. The app opens ready to play, with the last reciter and Surah selected.
 *   **Audio Playback:** Listen to the selected Surah with standard audio controls (play/pause, progress, volume). When the selected Surah finishes, the next Surah autoplays with the same reciter and speed and becomes the saved selection; playback stops after Surah 114, and Loop repeats the current Surah instead.
 *   **Playback Speed:** Adjust playback speed (0.75x, 1x, 1.25x, 1.5x).
@@ -27,6 +27,8 @@ A simple, fast, responsive, and modest single-page web application for listening
 *   **Reading Font Size:** A- / A / A+ controls adjust the reading text size (about 1.2rem-2.2rem) without changing the Rewayah font.
 *   **Resume Reading:** Reopen the last Surah or Juz you were reading from the selection screen.
 *   **Verse Bookmarks & Copy:** Tap any verse while reading to bookmark it or copy it with its reference and a deep link. Bookmarks are listed on the selection screen and open the verse directly.
+*   **Memorise:** Hide a surah, recite it from memory and uncover it verse by verse. Finished surahs join a revision list with review days that spread out as you remember them, kept only on the device.
+*   **Khatma Pace, Screen On, Backup:** Choose a date to finish a khatma and see the pace, keep the screen on while reading, and save your bookmarks, khatma, revision list, reading place and settings as a file to restore later or on another device.
 *   **Khatma Progress:** Mark each of the 30 ajzaa as read from the reading toolbar; the Juz grid shows what is done and offers the next unread one.
 *   **Deep Links & Share:** `?surah=<n>&rewayah=<id>` (add `&verse=<n>` for a verse), `?juz=<n>`, `?q=<search>` and `?lang=<en|ar>` open the app directly in a specific view; the Share button copies an equivalent link to the clipboard.
 *   **Preferences Persistence:** Reciter, Surah, Rewayah, font size, speed, volume, loop, language, text view (Arabic, both or English), and last reading position are saved in `localStorage` and restored on the next visit.
@@ -79,7 +81,7 @@ A simple, fast, responsive, and modest single-page web application for listening
 ## Releases
 
 Tagged with [semantic versioning](https://semver.org); see
-[CHANGELOG.md](CHANGELOG.md). The current release is **4.0.0**.
+[CHANGELOG.md](CHANGELOG.md). The current release is **4.1.0**.
 
 ## About this repository
 
