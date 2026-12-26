@@ -11,6 +11,7 @@ A simple, fast, responsive, and modest single-page web application for listening
 *   **Lock-screen Controls:** Media Session metadata (surah, reciter, artwork) and transport controls on the phone lock screen / notification shade, including next and previous surah and a live scrub position.
 *   **Sleep Timer:** Stop playback after 10, 20, 30 or 60 minutes, or at the end of the current surah. Not persisted across reloads.
 *   **Verse-by-verse Recitation:** Play a surah one ayah at a time (per-ayah audio from everyayah.com) with the verse highlighted as it is recited, a per-verse repeat count, and a one-button A-B loop for memorisation. Offered for the editions that share the Hafs verse numbering those files follow (Hafs, Shouba, the English translation, and the Arabic and English view).
+*   **Follow the Recitation:** While a whole surah plays, its open text lights the verse being recited and scrolls along with it. Scroll away and it leaves you alone; a button in the player takes you back. Works in the rewayah being recited, and between the editions that share the Hafs verse numbering. Verse timings come from [mp3quran.net](https://mp3quran.net), which also streams the recitations. The timing files are not part of this repository, so in a copy of it surahs play without the highlight.
 *   **Loop Toggle:** Repeat the current Surah.
 *   **Download Surah Audio:** Download the currently selected Surah as an MP3.
 *   **Reading:** View the text of the selected Surah in 8 different Rewayat (Arabic) or in English. The English translation is ClearQuran (Allah Edition) by Talal Itani, shipped as text, so it gets the same reading view as the Arabic: font size, verse deep links, bookmarks, copy and offline caching. The older English PDF (Hilali & Khan, on R2) is still reachable from the English selection screen.
@@ -81,7 +82,7 @@ A simple, fast, responsive, and modest single-page web application for listening
 ## Releases
 
 Tagged with [semantic versioning](https://semver.org); see
-[CHANGELOG.md](CHANGELOG.md). The current release is **4.1.0**.
+[CHANGELOG.md](CHANGELOG.md). The current release is **4.2.0**.
 
 ## About this repository
 
@@ -90,11 +91,13 @@ hasana.ca, not a running development history. It is updated deliberately, when
 a feature or a real fix lands, so it carries the state of a release rather than
 every intermediate step.
 
-It is not byte-for-byte what the live site serves, and there is one known
-difference: the scanned glossary PDF is not ours to relicense, so neither it
-nor the feature that opened it is included here. The script in this repository
+It is not byte-for-byte what the live site serves, and there are two known
+differences. The scanned glossary PDF is not ours to relicense, so neither it
+nor the feature that opened it is included here; the script in this repository
 therefore differs from the deployed one and carries a different content hash.
-Everything else is the application as it runs.
+The verse timings from mp3quran.net are not ours to redistribute either, so
+`Written/timings/` is absent and whole-surah recitations play here without the
+verse highlight. Everything else is the application as it runs.
 
 Issues and pull requests are welcome. A change is applied to the maintained
 source and returns in a later snapshot, so an accepted contribution will appear

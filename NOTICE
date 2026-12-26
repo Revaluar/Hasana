@@ -14,7 +14,9 @@ redistribute or deploy this project, these are the parts you need to read first.
 
 Audio is not in this repository. Recitations stream from mp3quran.net
 (whole surah) and everyayah.com (per ayah); both are third-party services with
-their own terms, and nothing is cached or rehosted here.
+their own terms, and nothing is cached or rehosted here. The verse timings that
+hasana.ca uses to follow a whole-surah recitation come from mp3quran.net and are
+not included in this repository.
 
 The app serves its own fonts, but the static pages under `surah/` still load
 their interface fonts from Google Fonts, so a visitor's browser contacts Google

@@ -6,6 +6,25 @@ added. Dates are the dates of the work, not of the tag - versions up to 2.6.0
 were applied retroactively on 2026-10-16, when the project was first tagged
 properly.
 
+## 4.2.0 - 2026-12-26
+
+The text follows the reciter.
+
+**Added**
+- **The text follows the recitation.** Play a whole surah with its text open and
+  the verse being recited is lit, and the page moves along with it. Scroll away
+  and it stays where you put it; a button in the player takes you back to the
+  verse. On hasana.ca it covers most surahs, in the rewayah being recited, with
+  verse timings from mp3quran.net. A surah without reliable timings plays as
+  before: that includes Al-Fatihah for 3 of the 46 recitations, and most of the
+  longer surahs for Mustapha Gharbi, Rachid Belalia and Ahmad Al-Trabulsi. In 43
+  surahs, among them Al-Fatihah for 10 reciters, it starts from verse 2.
+
+**Fixed**
+- Going back from a surah to the PDF did not stop verse-by-verse playback.
+- Highlighting a verse removed a space from the Arabic text and could re-wrap it.
+- Returning to your saved place jumps there instead of scrolling through the text.
+
 ## 4.1.0 - 2026-12-25
 
 Listen in the rewayah you read, memorise from the text, and keep your place safe.

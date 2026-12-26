@@ -125,6 +125,7 @@ const listenList = document.getElementById('listen-list');
 const listenSearchInput = document.getElementById('listen-search');
 const playerDock = document.getElementById('player-dock');
 const dockPlay = document.getElementById('dock-play');
+const dockFollow = document.getElementById('dock-follow');
 const dockSurah = document.getElementById('dock-surah');
 const dockReciter = document.getElementById('dock-reciter');
 const dockProgressFill = document.getElementById('dock-progress-fill');
@@ -863,6 +864,7 @@ function failReadingLoad(message, { clearReadingState = false } = {}) {
 
 // --- verse highlight: wraps the target verse in a temporary <span> and scrolls to it ---
 let verseHighlightTimer = null;
+let highlightYields = false;     // that highlight only marks a place kept across a re-render
 let highlightRawSnapshot = null; // text as it was before the current highlight
 
 function clearVerseHighlight(rawText) {
@@ -1196,8 +1198,9 @@ function highlightEnglishVerse(verseNum, options = {}) {
     if (!target) return;
     surahTextDisplay.querySelectorAll('.verse-highlight').forEach(el => el.classList.remove('verse-highlight', 'fading'));
     target.classList.add('verse-highlight');
+    if (options.recited) { followedVerse = verseNum; return; } // syncRecitation() decides about scrolling
     const rect = target.getBoundingClientRect();
-    window.scrollTo({ top: rect.top + window.scrollY - readingTop(), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    window.scrollTo({ top: rect.top + window.scrollY - readingTop(), behavior: options.carried ? 'instant' : (prefersReducedMotion() ? 'auto' : 'smooth') });
     if (options.persist) return; // the highlight follows the recitation; no fade
     const highlightSeq = displayRequestSeq;
     verseHighlightTimer = setTimeout(() => {
@@ -1212,6 +1215,7 @@ function highlightEnglishVerse(verseNum, options = {}) {
 }
 
 function removeVerseHighlight() {
+    followedVerse = null;
     clearVerseHighlight();
     if (isVerseBlockView()) {
         surahTextDisplay.querySelectorAll('.verse-highlight').forEach(el => el.classList.remove('verse-highlight', 'fading'));
@@ -1223,25 +1227,33 @@ function removeVerseHighlight() {
     }
 }
 
+// options.persist: no fade, the highlight follows verse-by-verse playback.
+// options.recited: it follows the whole-surah recitation, so no fade either, and
+// neither the page nor the open verse menu is disturbed.
+// options.carried: the place kept when the open surah is shown another way. It
+// fades like a jump, but gives way at once to the verse being recited.
 function highlightVerse(verseNum, options = {}) {
+    followedVerse = null; // whoever asks for a highlight owns it
+    highlightYields = !!options.carried;
     if (isVerseBlockView()) {
-        clearVerseHighlight();
+        if (!options.recited) clearVerseHighlight();
         highlightEnglishVerse(verseNum, options);
         return;
     }
     const textEl = surahTextDisplay;
     if (!textEl || !textEl.textContent) return;
-    // A highlight already on the page has split the text node and trimmed the
-    // highlighted slice, so reading textContent back would lose that whitespace
-    // for good, one verse at a time, as the recitation advances.
+    // A highlight already on the page has split the text node; start from the
+    // text as it was before it.
     const raw = highlightRawSnapshot !== null ? highlightRawSnapshot : textEl.textContent;
 
     const range = verseRange(raw, verseNum);
     if (!range) return;
-    const verseStart = range.start;
+    // The space before a verse stays outside the highlight but in the text: dropping
+    // it can re-wrap the lines, and shifts every offset after it.
+    const verseStart = range.start + raw.slice(range.start).search(/\S/);
     const verseEnd = range.end;
 
-    clearVerseHighlight(); // drop any previous highlight (keeps current text)
+    if (!options.recited) clearVerseHighlight(); // drop any previous highlight (keeps current text)
     highlightRawSnapshot = raw;
     const fragment = document.createDocumentFragment();
     fragment.appendChild(document.createTextNode(raw.slice(0, verseStart)));
@@ -1253,15 +1265,16 @@ function highlightVerse(verseNum, options = {}) {
     // attachment at the highlight's edges. The parent #surah-text-display
     // already carries dir="rtl", which the span inherits, so this changes
     // nothing about direction - it only stops forcing the isolation boundary.
-    span.textContent = raw.slice(verseStart, verseEnd).trim();
+    span.textContent = raw.slice(verseStart, verseEnd);
     fragment.appendChild(span);
     fragment.appendChild(document.createTextNode(raw.slice(verseEnd)));
     textEl.replaceChildren(fragment);
+    if (options.recited) { followedVerse = verseNum; return; } // syncRecitation() decides about scrolling
 
     // scroll the highlighted verse into view
     const rect = span.getBoundingClientRect();
     if (rect.top) {
-        window.scrollTo({ top: rect.top + window.scrollY - readingTop(), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        window.scrollTo({ top: rect.top + window.scrollY - readingTop(), behavior: options.carried ? 'instant' : (prefersReducedMotion() ? 'auto' : 'smooth') });
     }
 
     if (options.persist) return; // the highlight follows the recitation; no fade
@@ -1640,6 +1653,7 @@ const translations = {
         audioPrev: "Previous surah",
         audioNext: "Next surah",
         dockClose: "Stop and close the player",
+        dockFollow: "Go to the verse being recited",
         volumeLabel: "Volume",
         readAlong: "Read along",
         editionSwitchLabel: "Text to show",
@@ -1817,6 +1831,7 @@ const translations = {
         audioPrev: "السورة السابقة",
         audioNext: "السورة التالية",
         dockClose: "إيقاف المشغل وإغلاقه",
+        dockFollow: "الانتقال إلى الآية المتلوة",
         volumeLabel: "مستوى الصوت",
         readAlong: "تابع القراءة",
         editionSwitchLabel: "النص المعروض",
@@ -1991,6 +2006,7 @@ function updateAudioSource() {
     const selectedReciter = reciterSelect.value;
     const selectedSurah = surahSelect.value;
 
+    followAsked = false; // it was about the recitation being replaced
     clearAudioError(); // ADDED: reciter/surah change clears any error notice
 
     if (selectedReciter && selectedSurah) {
@@ -2055,6 +2071,118 @@ function playAudioSurah(order, { autoplay = true } = {}) {
 let dockActive = false; // playback was started this visit and not closed
 let seeking = false;    // the reader is dragging the seek bar
 
+// --- following the recitation in the open text ------------------------------
+// Written/timings/<reciter id>.json holds, per surah, the start of each verse in
+// milliseconds. A surah that is not in it plays without a highlight. Where the
+// start of verse 1 is unknown it equals verse 2's, so nothing is lit until then.
+const verseTimings = new Map(); // reciter id -> that file, {} until it has loaded
+let followedVerse = null;       // the verse lit by the whole-surah recitation; null when any highlight is someone else's
+let followAsked = false;        // "Read along" was pressed: go to the recited verse, not to the saved place
+
+function verseStarts(reciterId, order) {
+    if (!verseTimings.has(reciterId)) {
+        verseTimings.set(reciterId, {}); // before the request, or every timeupdate would send another
+        // no-cache: a corrected file is picked up without a version in its URL
+        fetch(`Written/timings/${reciterId}.json`, { cache: 'no-cache' })
+            .then(response => {
+                if (response.ok) return response.json();
+                if (response.status === 404) return {}; // no times for this reciter
+                throw new Error(`HTTP ${response.status}`);
+            })
+            .then(data => {
+                verseTimings.set(reciterId, data);
+                syncRecitation({ opened: true });
+            })
+            .catch(() => setTimeout(() => verseTimings.delete(reciterId), 60000)); // offline or a server error; try again later
+    }
+    return verseTimings.get(reciterId)[order];
+}
+
+// The verse being recited in the text on screen, 0 during the opening before
+// verse 1, or null when the open text is not what #audio-player is reciting.
+function recitedVerse() {
+    const reciter = selectedReciter();
+    const order = Number(surahSelect.value);
+    if (!dockActive || !reciter || !audioPlayer.readyState || audioPlayer.ended
+        || verseAudio.verse || memorising || currentReadingKind !== 'surah' || currentSurahOrder !== order) return null;
+    const recited = reciterRewayah(reciter);
+    const sameNumbering = recited === selectedRewayahId
+        || (HAFS_NUMBERED_EDITIONS.includes(recited) && HAFS_NUMBERED_EDITIONS.includes(selectedRewayahId));
+    // offsetParent is null while the text is hidden: loading, another section, the PDF
+    if (!sameNumbering || !surahTextDisplay.offsetParent) return null;
+    const starts = verseStarts(reciter.id, order);
+    if (!starts || starts.length !== verseCountOf(selectedRewayahId, order)
+        || starts[starts.length - 1] >= audioPlayer.duration * 1000) return null;
+    const now = audioPlayer.currentTime * 1000;
+    const next = starts.findIndex(start => start > now);
+    return next < 0 ? starts.length : next;
+}
+
+function recitedElement() {
+    return followedVerse ? surahTextDisplay.querySelector('.verse-highlight') : null;
+}
+
+function readingBottom() {
+    return playerDock.classList.contains('hidden') ? window.innerHeight : playerDock.getBoundingClientRect().top;
+}
+
+function recitedInView() {
+    const el = recitedElement();
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.bottom > readingTop() && rect.top < readingBottom();
+}
+
+// asked: go there even if it looks in place now, as the page may still be moving
+function scrollToRecited({ asked = false } = {}) {
+    const el = recitedElement();
+    const rect = (el || surahTextDisplay).getBoundingClientRect();
+    // During the opening nothing is lit; bring the start of the text into view.
+    const offset = el ? readingTop() : window.innerHeight / 3;
+    if (!asked && rect.top >= readingTop() - 1 && (el ? rect.bottom : rect.top) <= readingBottom()) return;
+    scrollRestoreSeq++; // a saved place still being restored gives way
+    const by = rect.top - offset;
+    // A smooth scroll does not advance while the page is hidden, such as behind a
+    // lock screen, and the next verse would then look like the reader had left.
+    const instant = prefersReducedMotion() || document.hidden || Math.abs(by) > window.innerHeight;
+    window.scrollTo({ top: window.scrollY + by, behavior: instant ? 'instant' : 'smooth' });
+}
+
+// Light the verse being recited. The page scrolls along only if the reader was
+// with the recitation when the verse changed: the previous verse, or the new one,
+// was on screen. So scrolling away stops it, and coming back starts it again.
+// opened: the text has only just appeared and is still moving to the saved place.
+function syncRecitation({ opened = false } = {}) {
+    const verse = recitedVerse();
+    if (verse === null) {
+        if (followedVerse) removeVerseHighlight();
+        renderFollowButton();
+        return;
+    }
+    if (verseHighlightTimer) {
+        if (!highlightYields) return; // a verse the reader jumped to keeps its highlight first
+    } else if (verse === (followedVerse || 0) && !followAsked) return;
+    const selection = window.getSelection();
+    const selecting = !!selection && !selection.isCollapsed && surahTextDisplay.contains(selection.anchorNode);
+    // Lighting a verse in the Arabic view replaces its text nodes, which would
+    // drop the selection. Catch up when the reader is done with it.
+    if (selecting && !isVerseBlockView()) return;
+    if (verseHighlightTimer) removeVerseHighlight(); // and its fade, which would clear ours
+    const asked = followAsked;
+    let follow = asked || recitedInView();
+    followAsked = false;
+    if (verse) highlightVerse(verse, { recited: true });
+    else if (followedVerse) removeVerseHighlight(); // back in the opening, after a seek or a loop
+    if (!opened) follow = follow || recitedInView();
+    if (follow && !selecting && !verseActionsTarget) scrollToRecited({ asked }); // a scroll closes the verse menu
+    updateReadingProgress();
+}
+
+// Offered in the dock once the reader has left the verse being recited
+function renderFollowButton() {
+    dockFollow.classList.toggle('hidden', !followedVerse || recitedInView());
+}
+
 function isSectionVisible(id) {
     return !document.getElementById(id).classList.contains('hidden');
 }
@@ -2115,6 +2243,7 @@ function renderSeek() {
         seekBar.setAttribute('aria-valuetext', `${seekCurrent.textContent} / ${seekTotal.textContent}`);
     }
     dockProgressFill.style.transform = `scaleX(${fraction})`;
+    syncRecitation();
 }
 
 // The dock, the verse bar and the memorisation bar share the bottom edge, and only
@@ -2127,6 +2256,7 @@ function updateDock() {
     const show = dockActive && !recall && !verseAudio.verse && !isSectionVisible('audible-section');
     playerDock.classList.toggle('hidden', !show);
     document.body.classList.toggle('has-dock', show || recall || !!verseAudio.verse);
+    renderFollowButton();
 }
 
 function populateListenList() {
@@ -2351,11 +2481,13 @@ let openingVerse = null; // the verse the load in progress will land on
 function reopenInEdition(edition, { memorise = false } = {}) {
     // Mid-load there is nothing on screen to measure; use where that load is headed
     const verse = clampVerseToEdition(openingVerse || currentReadingVerse(), edition, currentSurahOrder);
+    const along = recitedInView(); // before the text goes: keep a reader who is following with the recitation
     memorising = memorise; // only now: the line above measured the view being left
     selectedRewayahId = edition;
     if (verse && verse > 1) pendingVerseScroll = verse;
-    appViewState = { view: 'surah', surah: currentSurahOrder, rewayah: edition, verse: verse > 1 ? verse : undefined };
-    displaySurahText(edition, currentSurahOrder);
+    appViewState = { view: 'surah', surah: currentSurahOrder, rewayah: edition, verse: verse > 1 ? verse : undefined, carried: true };
+    displaySurahText(edition, currentSurahOrder, { carried: true });
+    followAsked = along; // last: opening the text clears it
 }
 
 // Function to display the Surah text UI
@@ -2484,6 +2616,7 @@ function updateReadingProgress() {
     const span = rect.height - (window.innerHeight - readingTop());
     const done = span > 0 ? (readingTop() - rect.top) / span : 1;
     readingProgressFill.style.transform = `scaleX(${Math.min(1, Math.max(0, done))})`;
+    renderFollowButton();
 
     const total = currentReadingKind === 'surah' ? verseCountForCurrentSurah() : 0;
     verseJumpButton.classList.toggle('hidden', !total);
@@ -2533,7 +2666,8 @@ function renderReadingEnd() {
 }
 
 // Modify the displaySurahText function to include the navigation update
-async function displaySurahText(rewayahId, surahOrder) {
+// carried: the verse to land on is the place kept from the view being replaced
+async function displaySurahText(rewayahId, surahOrder, { carried = false } = {}) {
     resetReadingPlayback(); // a new text invalidates any running recitation
     // --- ADDED: Update current Surah tracker ---
     currentSurahOrder = parseInt(surahOrder, 10); // Ensure it's a number
@@ -2697,14 +2831,18 @@ async function displaySurahText(rewayahId, surahOrder) {
 
         // Memorising has its own layout, so it neither uses nor replaces the saved place
         currentReadingScrollKey = memorising ? null : `surah-${currentSurahOrder}-${rewayahId}`;
-        if (verseToScroll) {
-            highlightVerse(verseToScroll); // deep-linked verse jump (scroll + highlight)
-        } else {
-            restoreReadingScroll(currentReadingScrollKey);
+        if (!followAsked || recitedVerse() === null) { // otherwise syncRecitation() goes to the recited verse
+            if (verseToScroll) {
+                followAsked = false;
+                highlightVerse(verseToScroll, { carried }); // deep-linked verse jump (scroll + highlight)
+            } else {
+                restoreReadingScroll(currentReadingScrollKey);
+            }
         }
         openingVerse = null;
         renderReadingEnd();
         updateReadingProgress();
+        syncRecitation({ opened: true });
 
     } catch (error) {
         if (requestSeq !== displayRequestSeq) return; // ADDED: stale load, ignore
@@ -2810,7 +2948,7 @@ function setupEnglishReadableView() {
     // PDF viewer we are about to show - leaving Arabic mushaf text on screen in
     // English mode, on top of a PDF load that is still running.
     displayRequestSeq++;
-
+    resetReadingPlayback(); // Back can come straight here from an open surah
 
     // Hide Arabic specific elements
     if (rewayahSelectorContainer) rewayahSelectorContainer.classList.add('hidden');
@@ -3390,7 +3528,7 @@ function applyViewState(state, mode) {
         if (!isNaN(order) && order >= 1 && order <= 114) {
             // displaySurahText consumes pendingVerseScroll, so it must be set first
             if (state.verse) pendingVerseScroll = parseInt(state.verse, 10);
-            displaySurahText(selectedRewayahId || 'Qaloon', order);
+            displaySurahText(selectedRewayahId || 'Qaloon', order, { carried: !!state.carried }); // Back to a switched view is not a jump
         } else {
             showSurahSelectionUI();
         }
@@ -3423,6 +3561,8 @@ window.addEventListener('popstate', (event) => {
 });
 
 // --- scroll position capture/restore for the reading views ---
+let scrollRestoreSeq = 0; // bumped by whatever takes over the scroll position
+
 function restoreReadingScroll(key) {
     if (prefs.scroll && prefs.scroll.key === key && isFinite(prefs.scroll.y) && prefs.scroll.y > 0) {
         const target = prefs.scroll.y;
@@ -3431,12 +3571,13 @@ function restoreReadingScroll(key) {
         // layout - and therefore the maximum scroll offset - may not be final,
         // and an early scrollTo would be clamped; (2) switchSection fires
         // scrollToTopSmooth(), an async animation that can still be running.
-        // behavior:'auto' cancels a smooth animation, and re-applying after
+        // behavior:'instant' cancels a smooth animation, and re-applying after
         // layout settles beats the clamp. NOTE: not verified at runtime -
         // programmatic scrolling is blocked in the dev browser pane, so this is
         // reasoned from the call order, not measured. Re-test on a real device
         // before assuming scroll restore works end to end.
-        const apply = () => window.scrollTo({ top: target, behavior: 'auto' });
+        const seq = ++scrollRestoreSeq;
+        const apply = () => { if (seq === scrollRestoreSeq) window.scrollTo({ top: target, behavior: 'instant' }); }; // 'auto' animates: html is smooth
         apply();
         requestAnimationFrame(() => { apply(); requestAnimationFrame(apply); });
     } else {
@@ -3663,8 +3804,9 @@ function renderBookmarks() {
 // --- verse-by-verse recitation --------------------------------------------
 // One audio file per ayah (everyayah.com), so the highlighted verse and the
 // audible verse are the same thing by construction - no timing data, no drift.
-// The whole-surah stream stays on the Audible section; this is a second,
-// independent element so neither one's handlers touch the other.
+// The whole-surah stream follows the text from timing files instead (see
+// syncRecitation); this is a second, independent element so neither one's
+// handlers touch the other.
 //
 // Verse numbering: the per-ayah files follow the Hafs (Kufan) count. Six of the
 // eight rewayat number verses differently, so the control only appears for the
@@ -3784,6 +3926,7 @@ function handleVerseAudioEnded() {
 function resetReadingPlayback() {
     stopVerseAudio();
     highlightRawSnapshot = null;
+    followAsked = false;
 }
 
 function stopVerseAudio() {
@@ -4100,10 +4243,12 @@ function offsetFromPoint(x, y) {
 // Returns null when it cannot tell, and the caller then just opens the surah.
 function currentReadingVerse() {
     if (currentReadingKind !== 'surah' || !surahTextDisplay) return null;
+    // The reader's place is what is on their screen, not a recitation they left
+    const recitedElsewhere = !!followedVerse && !recitedInView();
 
     if (isVerseBlockView()) {
         const marked = surahTextDisplay.querySelector('.verse-highlight');
-        if (marked && marked.dataset.verse) return parseInt(marked.dataset.verse, 10);
+        if (marked && marked.dataset.verse && !recitedElsewhere) return parseInt(marked.dataset.verse, 10);
         for (const el of surahTextDisplay.querySelectorAll('[data-verse]')) {
             if (el.getBoundingClientRect().bottom > readingTop() + 4) return parseInt(el.dataset.verse, 10);
         }
@@ -4119,7 +4264,7 @@ function currentReadingVerse() {
     // the PREVIOUS verse still partly visible, so the place would creep
     // backwards a few verses on every flip.
     const marked = surahTextDisplay.querySelector('.verse-highlight');
-    if (marked) {
+    if (marked && !recitedElsewhere) {
         const walker = document.createTreeWalker(surahTextDisplay, NodeFilter.SHOW_TEXT);
         let before = 0;
         let node;
@@ -4414,15 +4559,25 @@ const stepSurah = (delta) => playAudioSurah(parseInt(surahSelect.value, 10) + de
     ['audio-prev', () => stepSurah(-1)], ['dock-prev', () => stepSurah(-1)],
     ['audio-next', () => stepSurah(1)], ['dock-next', () => stepSurah(1)],
     ['dock-open', () => switchToSection('audible-section')],
-    ['dock-close', () => { audioPlayer.pause(); dockActive = false; updateDock(); }],
+    ['dock-close', () => { audioPlayer.pause(); dockActive = false; renderNowPlaying(); }],
+    ['dock-follow', () => {
+        scrollToRecited();
+        dockPlay.focus({ preventScroll: true }); // this button is about to go
+    }],
     // Follow the reciter in the text being recited. "Both" is Hafs, so it only
     // stands in for a Hafs recitation.
     ['read-along', () => {
         const recited = reciterRewayah(selectedReciter());
         const both = recited === 'Hafs' && (currentLanguage === 'en' || selectionMode() === 'both');
         applyViewState({ view: 'surah', surah: parseInt(surahSelect.value, 10), rewayah: both ? BILINGUAL : recited }, 'push');
+        followAsked = dockActive; // last: opening the text clears it
     }]
 ].forEach(([id, handler]) => document.getElementById(id).addEventListener('click', handler));
+
+// The times may arrive long after "Read along"; by then the reader may have moved on.
+['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach(type => {
+    window.addEventListener(type, () => { followAsked = false; }, { passive: true });
+});
 
 seekBar.addEventListener('input', () => {
     seeking = true;
